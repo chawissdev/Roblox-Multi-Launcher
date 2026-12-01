@@ -3,11 +3,34 @@
 import json
 import os
 import re
+import functools
 import shutil
 import sys
+import threading
 
 if sys.platform == "win32":
     import winreg
+
+# Serializes read-modify-write of Roblox settings files: the launch thread and the UI
+# thread (Apply / profile buttons) can patch the same file at the same time.
+_FILE_LOCK = threading.RLock()
+
+
+def _locked(func):
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        with _FILE_LOCK:
+            return func(*args, **kwargs)
+
+    return wrapper
+
+
+def _atomic_write(path: str, text: str):
+    """Write via temp file + os.replace so a crash never leaves a truncated settings file."""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
 
 
 class ClientSettingsPatcher:
@@ -140,6 +163,7 @@ class ClientSettingsPatcher:
             return {}
 
     @staticmethod
+    @_locked
     def apply_settings(version_dir: str, potato: bool = False, custom_json_path: str = ""):
         """
         Write ClientSettings/ClientAppSettings.json into `version_dir`.
@@ -156,6 +180,7 @@ class ClientSettingsPatcher:
         target_path = os.path.join(settings_dir, "ClientAppSettings.json")
 
         data = {}
+        note = ""
         custom_json_path = (custom_json_path or "").strip()
         if custom_json_path:
             if not os.path.isfile(custom_json_path):
@@ -170,8 +195,20 @@ class ClientSettingsPatcher:
                 return False, f"Invalid Custom FFlags JSON: {e}"
         else:
             # Preserve any existing unrelated flags already in ClientAppSettings.json
-            existing = ClientSettingsPatcher.read_settings(version_dir)
-            data.update(existing)
+            if os.path.isfile(target_path):
+                try:
+                    with open(target_path, "r", encoding="utf-8") as f:
+                        existing = json.load(f)
+                    if isinstance(existing, dict):
+                        data.update(existing)
+                except (OSError, ValueError):
+                    # Unreadable/invalid JSON: keep a copy instead of silently discarding the user's flags.
+                    bad_copy = target_path + ".invalid.bak"
+                    try:
+                        shutil.copy2(target_path, bad_copy)
+                        note = f" (invalid existing JSON backed up to {os.path.basename(bad_copy)})"
+                    except OSError:
+                        note = " (invalid existing JSON replaced)"
             # Clear our managed keys before re-applying
             for k in ClientSettingsPatcher.POTATO_FFLAGS:
                 data.pop(k, None)
@@ -189,18 +226,17 @@ class ClientSettingsPatcher:
                     os.remove(target_path)
                 except OSError:
                     pass
-            return True, f"ClientAppSettings.json cleared ({os.path.basename(version_dir)})."
+            return True, f"ClientAppSettings.json cleared ({os.path.basename(version_dir)}).{note}"
 
         try:
-            with open(target_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2, sort_keys=True)
+            _atomic_write(target_path, json.dumps(data, indent=2, sort_keys=True))
             parts = []
             if potato:
                 parts.append("Potato-FFlags")
             if custom_json_path:
                 parts.append(f"Custom={os.path.basename(custom_json_path)}")
             summary = ", ".join(parts) if parts else f"{len(data)} flag(s)"
-            return True, f"Applied ClientAppSettings ({summary}) -> {os.path.basename(version_dir)}"
+            return True, f"Applied ClientAppSettings ({summary}) -> {os.path.basename(version_dir)}{note}"
         except Exception as e:
             return False, f"Failed writing ClientAppSettings.json: {e}"
 
@@ -281,6 +317,7 @@ class ClientSettingsPatcher:
         return out
 
     @staticmethod
+    @_locked
     def apply_global_settings(
         fps_enabled: bool = False,
         fps_value: int = 60,
@@ -298,8 +335,8 @@ class ClientSettingsPatcher:
         - MasterVolume=0 (Mute audio for AFK farming)
         - StartScreenSize=320x240, Fullscreen=false, StartMaximized=false (Tiny Window mode)
         - auto_graphics: SavedQualityLevel=0 (Automatic), ReducedMotion=false; ignored if low_gfx
-        - restore_volume: if muted, bring MasterVolume back (backup value, else DEFAULT_VOLUME);
-          ignored if mute_volume
+        - restore_volume: if muted, bring MasterVolume back to the pre-mute backup value (left at 0
+          if the user's own backup was 0; DEFAULT_VOLUME if no backup); ignored if mute_volume
         Saves a one-time `.bak` copy before first edit so Reset to Default can restore original settings.
         """
         path = xml_path or ClientSettingsPatcher.get_global_settings_path()
@@ -316,7 +353,8 @@ class ClientSettingsPatcher:
             return False, f"Failed reading GlobalBasicSettings_13.xml: {e}"
 
         bak_path = path + ".bak"
-        if not os.path.isfile(bak_path):
+        had_backup = os.path.isfile(bak_path)  # a backup made in this call holds no pre-mute value
+        if not had_backup:
             try:
                 shutil.copy2(path, bak_path)
             except OSError:
@@ -345,16 +383,22 @@ class ClientSettingsPatcher:
         elif restore_volume:
             current = ClientSettingsPatcher._read_xml_float(xml_text, "MasterVolume")
             if current is None or current <= 0:
-                vol = ClientSettingsPatcher.DEFAULT_VOLUME
-                try:
-                    with open(bak_path, "r", encoding="utf-8") as f:
-                        backup = ClientSettingsPatcher._read_xml_float(f.read(), "MasterVolume")
-                    if backup and backup > 0:
-                        vol = f"{backup:g}"
-                except OSError:
-                    pass
-                xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "float", "MasterVolume", vol)
-                parts.append(f"Volume={vol}")
+                backup = None
+                if had_backup:
+                    try:
+                        with open(bak_path, "r", encoding="utf-8") as f:
+                            backup = ClientSettingsPatcher._read_xml_float(f.read(), "MasterVolume")
+                    except OSError:
+                        pass
+                if backup is None:
+                    vol = ClientSettingsPatcher.DEFAULT_VOLUME
+                elif backup > 0:
+                    vol = f"{backup:g}"
+                else:
+                    vol = None  # user was silent before we ever muted: respect that
+                if vol is not None:
+                    xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "float", "MasterVolume", vol)
+                    parts.append(f"Volume={vol}")
 
         if tiny_window:
             xml_text = ClientSettingsPatcher._set_xml_vector2(xml_text, "StartScreenSize", 320, 240)
@@ -362,14 +406,17 @@ class ClientSettingsPatcher:
             xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "bool", "StartMaximized", "false")
             parts.append("Window=320x240")
 
+        if not parts:
+            return True, "No GlobalBasicSettings changes needed."
+
         try:
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(xml_text)
+            _atomic_write(path, xml_text)
             return True, f"Updated GlobalBasicSettings_13.xml ({', '.join(parts)})"
         except Exception as e:
             return False, f"Failed writing GlobalBasicSettings_13.xml: {e}"
 
     @staticmethod
+    @_locked
     def reset_global_settings(xml_path: str = None):
         """Restore GlobalBasicSettings_13.xml from backup if present, else reset to balanced defaults."""
         path = xml_path or ClientSettingsPatcher.get_global_settings_path()
@@ -389,8 +436,7 @@ class ClientSettingsPatcher:
             xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "int", "FramerateCap", "60")
             xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "token", "SavedQualityLevel", "0")
             xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "bool", "ReducedMotion", "false")
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(xml_text)
+            _atomic_write(path, xml_text)
             return True, "Reset GlobalBasicSettings_13.xml to defaults (60 FPS, Auto Graphics)."
         except Exception as e:
             return False, f"Failed resetting GlobalBasicSettings_13.xml: {e}"

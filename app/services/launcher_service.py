@@ -1,5 +1,6 @@
 """Core launch, Auto-Relaunch Watcher, and Live Presence execution helpers."""
 
+import os
 import time
 
 from app.core.fflags import ClientSettingsPatcher
@@ -33,13 +34,14 @@ def prepare_launch_environment(app):
         app.after(0, lambda: app._rescan_roblox_version(silent=True))
 
     # Roblox wipes ClientSettings/ on every update, so re-apply FFlags before each launch.
+    # Also run when an old file exists, so unticked Potato flags and the denied FPS flag get removed.
     potato = app.potato_fflags_var.get()
     custom_path = app.custom_fflags_var.get().strip()
-    if potato or custom_path:
-        ver_dir = ClientSettingsPatcher.get_active_version_dir()
-        if ver_dir:
-            _, msg = ClientSettingsPatcher.apply_settings(ver_dir, potato=potato, custom_json_path=custom_path)
-            app._append_log(msg)
+    ver_dir = ClientSettingsPatcher.get_active_version_dir()
+    has_json = bool(ver_dir) and os.path.isfile(ClientSettingsPatcher.get_settings_path(ver_dir))
+    if ver_dir and (potato or custom_path or has_json):
+        _, msg = ClientSettingsPatcher.apply_settings(ver_dir, potato=potato, custom_json_path=custom_path)
+        app._append_log(msg)
 
 
 def launch_single_account(

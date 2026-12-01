@@ -63,6 +63,21 @@ class ApplyClientSettingsTests(unittest.TestCase):
         self.assertEqual(data["DFIntTextureQualityOverride"], 0)
         self.assertNotIn("DFIntTaskSchedulerTargetFps", data)
 
+    def test_corrupt_existing_json_is_backed_up_not_lost(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write('{"FFlagMine": true,}')  # trailing comma = invalid JSON
+        ok, msg = P.apply_settings(self.ver, potato=True)
+        self.assertTrue(ok)
+        with open(self.path + ".invalid.bak", encoding="utf-8") as f:
+            self.assertIn("FFlagMine", f.read())
+        self.assertIn("backed up", msg)
+        self.assertEqual(self._read(), P.POTATO_FFLAGS)
+
+    def test_no_temp_file_left_behind(self):
+        P.apply_settings(self.ver, potato=True)
+        self.assertEqual(os.listdir(os.path.dirname(self.path)), ["ClientAppSettings.json"])
+
     def test_missing_custom_json_fails(self):
         ok, msg = P.apply_settings(self.ver, custom_json_path=os.path.join(self.ver, "nope.json"))
         self.assertFalse(ok)
@@ -103,8 +118,20 @@ class AutoGraphicsTests(unittest.TestCase):
         self.assertEqual(P.read_global_settings_summary(self.xml)["MasterVolume"], P.DEFAULT_VOLUME)
 
     def test_restore_volume_keeps_nonzero_volume(self):
+        with open(self.xml, encoding="utf-8") as f:
+            before = f.read()
+        ok, msg = P.apply_global_settings(restore_volume=True, xml_path=self.xml)
+        self.assertTrue(ok)
+        self.assertIn("No GlobalBasicSettings changes", msg)
+        with open(self.xml, encoding="utf-8") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_restore_volume_respects_originally_silent_user(self):
+        with open(self.xml, "w", encoding="utf-8") as f:
+            f.write(SAMPLE_XML.replace("0.8", "0"))
+        P.apply_global_settings(mute_volume=True, xml_path=self.xml)  # .bak keeps the user's own 0
         P.apply_global_settings(restore_volume=True, xml_path=self.xml)
-        self.assertEqual(P.read_global_settings_summary(self.xml)["MasterVolume"], "0.8")
+        self.assertEqual(P.read_global_settings_summary(self.xml)["MasterVolume"], "0")
 
     def test_mute_wins_over_restore_volume(self):
         P.apply_global_settings(mute_volume=True, restore_volume=True, xml_path=self.xml)
