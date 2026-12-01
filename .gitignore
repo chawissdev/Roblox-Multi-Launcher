@@ -1,0 +1,18 @@
+# Secrets — encrypted account cookies, never commit
+accounts.enc.json
+*.enc.json
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local tooling / OS
+.claude/settings.local.json
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+*.log

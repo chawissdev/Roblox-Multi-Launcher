@@ -1,0 +1,991 @@
+"""Windows Multi-Roblox mutex, Error 773 lock, window manager, RAM trim, and log inspection."""
+
+import ctypes
+import ctypes.wintypes as wintypes
+import math
+import os
+import re
+import sys
+import threading
+import time
+
+if sys.platform == "win32":
+    class _PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", ctypes.c_long),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    class _PROCESS_HANDLE_TABLE_ENTRY_INFO(ctypes.Structure):
+        _fields_ = [
+            ("HandleValue", ctypes.c_void_p),
+            ("HandleCount", ctypes.c_size_t),
+            ("PointerCount", ctypes.c_size_t),
+            ("GrantedAccess", wintypes.ULONG),
+            ("ObjectTypeIndex", wintypes.ULONG),
+            ("HandleAttributes", wintypes.ULONG),
+            ("Reserved", wintypes.ULONG),
+        ]
+
+    class _UNICODE_STRING(ctypes.Structure):
+        _fields_ = [
+            ("Length", wintypes.USHORT),
+            ("MaximumLength", wintypes.USHORT),
+            ("Buffer", ctypes.c_void_p),
+        ]
+
+    class _POINT(ctypes.Structure):
+        _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
+
+    class _RECT(ctypes.Structure):
+        _fields_ = [
+            ("left", wintypes.LONG),
+            ("top", wintypes.LONG),
+            ("right", wintypes.LONG),
+            ("bottom", wintypes.LONG),
+        ]
+
+    class _MONITORINFO(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("rcMonitor", _RECT),
+            ("rcWork", _RECT),
+            ("dwFlags", wintypes.DWORD),
+        ]
+
+    class _MOUSEINPUT(ctypes.Structure):
+        _fields_ = [
+            ("dx", wintypes.LONG),
+            ("dy", wintypes.LONG),
+            ("mouseData", wintypes.DWORD),
+            ("dwFlags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ctypes.c_size_t),
+        ]
+
+    class _KEYBDINPUT(ctypes.Structure):
+        _fields_ = [
+            ("wVk", wintypes.WORD),
+            ("wScan", wintypes.WORD),
+            ("dwFlags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ctypes.c_size_t),
+        ]
+
+    class _HARDWAREINPUT(ctypes.Structure):
+        _fields_ = [
+            ("uMsg", wintypes.DWORD),
+            ("wParamL", wintypes.WORD),
+            ("wParamH", wintypes.WORD),
+        ]
+
+    class _INPUT_UNION(ctypes.Union):
+        _fields_ = [
+            ("mi", _MOUSEINPUT),
+            ("ki", _KEYBDINPUT),
+            ("hi", _HARDWAREINPUT),
+        ]
+
+    class _INPUT(ctypes.Structure):
+        _fields_ = [
+            ("type", wintypes.DWORD),
+            ("u", _INPUT_UNION),
+        ]
+
+
+class WindowsUtils:
+    ERROR_INVALID_HANDLE = 6
+    ERROR_ALREADY_EXISTS = 183
+    TH32CS_SNAPPROCESS = 0x00000002
+    INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+    PROCESS_TERMINATE = 0x0001
+    PROCESS_DUP_HANDLE = 0x0040
+    PROCESS_SET_QUOTA = 0x0100
+    PROCESS_QUERY_INFORMATION = 0x0400
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    PROCESS_VM_READ = 0x0010
+    DUPLICATE_CLOSE_SOURCE = 0x00000001
+    DUPLICATE_SAME_ACCESS = 0x00000002
+    STATUS_INFO_LENGTH_MISMATCH = 0xC0000004
+    ProcessHandleInformation = 51
+    ProcessCommandLineInformation = 60
+    ObjectNameInformation = 1
+    ObjectTypeInformation = 2
+    FILE_TYPE_DISK = 1
+    MONITOR_DEFAULTTONEAREST = 2
+    SWP_NOZORDER = 0x0004
+    SWP_NOACTIVATE = 0x0010
+    SWP_SHOWWINDOW = 0x0040
+    SWP_NOSENDCHANGING = 0x0400
+    INPUT_KEYBOARD = 1
+    KEYEVENTF_KEYUP = 0x0002
+    WM_CLOSE = 0x0010
+    WM_KEYDOWN = 0x0100
+    WM_KEYUP = 0x0101
+    VK_ESCAPE = 0x1B
+    GENERIC_READ = 0x80000000
+    GENERIC_WRITE = 0x40000000
+    OPEN_EXISTING = 3
+    FILE_ATTRIBUTE_NORMAL = 0x00000080
+
+    def __init__(self):
+        self.mutex_handle = None
+        self.event_mutex_handle = None
+        self.cookies_lock_handle = None
+        self.cookies_lock_path = ""
+        self._maint_lock = threading.Lock()
+        self.is_windows = sys.platform == "win32"
+        if self.is_windows:
+            self._init_winapi()
+
+    def _init_winapi(self):
+        self.kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self.psapi = ctypes.WinDLL("psapi", use_last_error=True)
+        self.ntdll = ctypes.WinDLL("ntdll")
+
+        self.kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+        self.kernel32.CreateMutexW.restype = wintypes.HANDLE
+        self.kernel32.CreateFileW.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        ]
+        self.kernel32.CreateFileW.restype = wintypes.HANDLE
+        self.kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        self.kernel32.CloseHandle.restype = wintypes.BOOL
+        self.kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        self.kernel32.OpenProcess.restype = wintypes.HANDLE
+        self.kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        self.kernel32.TerminateProcess.restype = wintypes.BOOL
+        self.kernel32.GetCurrentProcess.argtypes = []
+        self.kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        self.kernel32.GetCurrentThreadId.argtypes = []
+        self.kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+        self.kernel32.DuplicateHandle.argtypes = [
+            wintypes.HANDLE,
+            wintypes.HANDLE,
+            wintypes.HANDLE,
+            ctypes.POINTER(wintypes.HANDLE),
+            wintypes.DWORD,
+            wintypes.BOOL,
+            wintypes.DWORD,
+        ]
+        self.kernel32.DuplicateHandle.restype = wintypes.BOOL
+        self.kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        self.kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        self.kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
+        self.kernel32.Process32FirstW.restype = wintypes.BOOL
+        self.kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
+        self.kernel32.Process32NextW.restype = wintypes.BOOL
+        self.kernel32.GetFileType.argtypes = [wintypes.HANDLE]
+        self.kernel32.GetFileType.restype = wintypes.DWORD
+        self.kernel32.GetFinalPathNameByHandleW.argtypes = [
+            wintypes.HANDLE,
+            wintypes.LPWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+        ]
+        self.kernel32.GetFinalPathNameByHandleW.restype = wintypes.DWORD
+
+        self.user32.IsWindowVisible.argtypes = [wintypes.HWND]
+        self.user32.IsWindowVisible.restype = wintypes.BOOL
+        self.user32.IsIconic.argtypes = [wintypes.HWND]
+        self.user32.IsIconic.restype = wintypes.BOOL
+        self.user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        self.user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        self.user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        self.user32.ShowWindow.restype = wintypes.BOOL
+        self.user32.GetCursorPos.argtypes = [ctypes.POINTER(_POINT)]
+        self.user32.GetCursorPos.restype = wintypes.BOOL
+        self.user32.MonitorFromPoint.argtypes = [_POINT, wintypes.DWORD]
+        self.user32.MonitorFromPoint.restype = wintypes.HMONITOR
+        self.user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(_MONITORINFO)]
+        self.user32.GetMonitorInfoW.restype = wintypes.BOOL
+        self.user32.SetWindowPos.argtypes = [
+            wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT
+        ]
+        self.user32.SetWindowPos.restype = wintypes.BOOL
+        self.user32.GetForegroundWindow.argtypes = []
+        self.user32.GetForegroundWindow.restype = wintypes.HWND
+        self.user32.GetParent.argtypes = [wintypes.HWND]
+        self.user32.GetParent.restype = wintypes.HWND
+        self.user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        self.user32.SetForegroundWindow.restype = wintypes.BOOL
+        self.user32.BringWindowToTop.argtypes = [wintypes.HWND]
+        self.user32.BringWindowToTop.restype = wintypes.BOOL
+        self.user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+        self.user32.AttachThreadInput.restype = wintypes.BOOL
+        self.user32.SendInput.argtypes = [wintypes.UINT, ctypes.c_void_p, ctypes.c_int]
+        self.user32.SendInput.restype = wintypes.UINT
+        self.user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        self.user32.PostMessageW.restype = wintypes.BOOL
+        self.user32.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
+        self.user32.MapVirtualKeyW.restype = wintypes.UINT
+        self.user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
+        self.user32.RegisterHotKey.restype = wintypes.BOOL
+        self.user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+        self.user32.UnregisterHotKey.restype = wintypes.BOOL
+        self.user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+        self.user32.GetMessageW.restype = ctypes.c_int
+        self.user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        self.user32.PostThreadMessageW.restype = wintypes.BOOL
+
+        self.psapi.GetModuleBaseNameW.argtypes = [
+            wintypes.HANDLE,
+            wintypes.HMODULE,
+            wintypes.LPWSTR,
+            wintypes.DWORD,
+        ]
+        self.psapi.GetModuleBaseNameW.restype = wintypes.DWORD
+        self.psapi.EmptyWorkingSet.argtypes = [wintypes.HANDLE]
+        self.psapi.EmptyWorkingSet.restype = wintypes.BOOL
+
+        self.ntdll.NtQueryInformationProcess.argtypes = [
+            wintypes.HANDLE,
+            wintypes.ULONG,
+            ctypes.c_void_p,
+            wintypes.ULONG,
+            ctypes.POINTER(wintypes.ULONG),
+        ]
+        self.ntdll.NtQueryInformationProcess.restype = wintypes.ULONG
+        self.ntdll.NtQueryObject.argtypes = [
+            wintypes.HANDLE,
+            wintypes.ULONG,
+            ctypes.c_void_p,
+            wintypes.ULONG,
+            ctypes.POINTER(wintypes.ULONG),
+        ]
+        self.ntdll.NtQueryObject.restype = wintypes.ULONG
+
+    def _query_object_unicode(self, handle, info_class: int) -> str:
+        buf_size = 4096
+        buf = ctypes.create_string_buffer(buf_size)
+        ret_len = wintypes.ULONG(0)
+        status = self.ntdll.NtQueryObject(handle, info_class, buf, buf_size, ctypes.byref(ret_len))
+        if status != 0:
+            return ""
+        us = _UNICODE_STRING.from_buffer_copy(buf)
+        if not us.Buffer or us.Length == 0:
+            return ""
+        return ctypes.wstring_at(us.Buffer, us.Length // 2)
+
+    def _enum_roblox_process_map(self) -> dict:
+        """Return {pid: parent_pid} for all running RobloxPlayerBeta.exe processes."""
+        if not self.is_windows:
+            return {}
+        snap = self.kernel32.CreateToolhelp32Snapshot(self.TH32CS_SNAPPROCESS, 0)
+        if not snap or snap == self.INVALID_HANDLE_VALUE:
+            return {}
+        proc_map = {}
+        try:
+            entry = _PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+            ok = self.kernel32.Process32FirstW(snap, ctypes.byref(entry))
+            while ok:
+                if entry.szExeFile.lower() == "robloxplayerbeta.exe":
+                    proc_map[entry.th32ProcessID] = entry.th32ParentProcessID
+                ok = self.kernel32.Process32NextW(snap, ctypes.byref(entry))
+        finally:
+            self.kernel32.CloseHandle(snap)
+        return proc_map
+
+    def _enum_roblox_pids(self) -> list:
+        """Return all PIDs of running RobloxPlayerBeta.exe processes."""
+        return list(self._enum_roblox_process_map().keys())
+
+    def close_roblox_singleton_handles(self) -> int:
+        """Close ROBLOX_singletonEvent / ROBLOX_singletonMutex handles inside running Roblox processes."""
+        if not self.is_windows:
+            return 0
+        target_suffixes = ("\\roblox_singletonevent", "\\roblox_singletonmutex")
+        cur_proc = self.kernel32.GetCurrentProcess()
+        closed_total = 0
+
+        for pid in self._enum_roblox_pids():
+            h_proc = self.kernel32.OpenProcess(
+                self.PROCESS_QUERY_INFORMATION | self.PROCESS_DUP_HANDLE, False, pid
+            )
+            if not h_proc:
+                continue
+            try:
+                buf_size = 65536
+                buf = None
+                for _ in range(8):
+                    tmp = ctypes.create_string_buffer(buf_size)
+                    ret_len = wintypes.ULONG(0)
+                    status = self.ntdll.NtQueryInformationProcess(
+                        h_proc, self.ProcessHandleInformation, tmp, buf_size, ctypes.byref(ret_len)
+                    )
+                    if status == 0:
+                        buf = tmp
+                        break
+                    if status == self.STATUS_INFO_LENGTH_MISMATCH:
+                        buf_size = max(buf_size * 2, ret_len.value + 4096)
+                    else:
+                        break
+                if buf is None:
+                    continue
+
+                count = ctypes.c_size_t.from_buffer(buf, 0).value
+                header_size = ctypes.sizeof(ctypes.c_size_t) * 2
+                entry_size = ctypes.sizeof(_PROCESS_HANDLE_TABLE_ENTRY_INFO)
+                base_addr = ctypes.addressof(buf) + header_size
+
+                for i in range(count):
+                    entry = _PROCESS_HANDLE_TABLE_ENTRY_INFO.from_address(base_addr + i * entry_size)
+                    h_val = entry.HandleValue
+                    if not h_val:
+                        continue
+                    dup = wintypes.HANDLE()
+                    if not self.kernel32.DuplicateHandle(
+                        h_proc, h_val, cur_proc, ctypes.byref(dup), 0, False, self.DUPLICATE_SAME_ACCESS
+                    ):
+                        continue
+                    try:
+                        # Check object type FIRST so we never block on pipes/files
+                        obj_type = self._query_object_unicode(dup, self.ObjectTypeInformation)
+                        if obj_type in ("Event", "Mutant"):
+                            obj_name = self._query_object_unicode(dup, self.ObjectNameInformation)
+                            if obj_name and obj_name.lower().endswith(target_suffixes):
+                                if self.kernel32.DuplicateHandle(
+                                    h_proc, h_val, 0, None, 0, False, self.DUPLICATE_CLOSE_SOURCE
+                                ):
+                                    closed_total += 1
+                    finally:
+                        self.kernel32.CloseHandle(dup)
+            finally:
+                self.kernel32.CloseHandle(h_proc)
+        return closed_total
+
+    def enable_multi_roblox(self):
+        """
+        Enable Multi-Roblox by holding BOTH `ROBLOX_singletonEvent` and
+        `ROBLOX_singletonMutex` as **Mutex** objects.
+
+        Why Mutex for `ROBLOX_singletonEvent`?
+        Roblox calls `CreateEventW(..., "ROBLOX_singletonEvent")`. If an Event
+        already exists, Roblox sees ERROR_ALREADY_EXISTS and terminates the other
+        instance. If a **Mutex** holds that exact name instead, Windows returns
+        NULL (ERROR_INVALID_HANDLE - object type mismatch), so Roblox skips its
+        single-instance check cleanly and allows unlimited clients!
+        """
+        if not self.is_windows:
+            return False, "Multi-Roblox is only supported on Windows."
+
+        cleared_handles = 0
+
+        if not self.event_mutex_handle:
+            h_ev = self.kernel32.CreateMutexW(None, True, "ROBLOX_singletonEvent")
+            err = ctypes.get_last_error()
+            if not h_ev and err == self.ERROR_INVALID_HANDLE:
+                # An already-running Roblox process currently holds ROBLOX_singletonEvent as an Event.
+                cleared_handles = self.close_roblox_singleton_handles()
+                if cleared_handles > 0:
+                    h_ev = self.kernel32.CreateMutexW(None, True, "ROBLOX_singletonEvent")
+                    err = ctypes.get_last_error()
+            if h_ev:
+                self.event_mutex_handle = h_ev
+            else:
+                return (
+                    False,
+                    f"Multi-Roblox failed (err={err}): Roblox is already running and holds "
+                    f"ROBLOX_singletonEvent. Close all Roblox clients first, then re-enable Multi-Roblox.",
+                )
+
+        if not self.mutex_handle:
+            h_mu = self.kernel32.CreateMutexW(None, True, "ROBLOX_singletonMutex")
+            if h_mu:
+                self.mutex_handle = h_mu
+
+        if cleared_handles > 0:
+            return (
+                True,
+                f"Multi-Roblox active (cleared {cleared_handles} existing Roblox singleton handle(s) & locked mutex).",
+            )
+        return True, "Multi-Roblox active (ROBLOX_singletonEvent mutex locked)."
+
+    def disable_multi_roblox(self):
+        if not self.is_windows:
+            return
+        if self.event_mutex_handle:
+            self.kernel32.CloseHandle(self.event_mutex_handle)
+            self.event_mutex_handle = None
+        if self.mutex_handle:
+            self.kernel32.CloseHandle(self.mutex_handle)
+            self.mutex_handle = None
+
+    def _enum_roblox_windows(self):
+        """Return list of (hwnd, pid) for visible Roblox windows."""
+        if not self.is_windows:
+            return []
+        results = []
+        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+
+        def callback(hwnd, _):
+            if not self.user32.IsWindowVisible(hwnd):
+                return True
+            pid = wintypes.DWORD()
+            self.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            h_proc = self.kernel32.OpenProcess(
+                self.PROCESS_QUERY_INFORMATION | self.PROCESS_VM_READ, False, pid.value
+            )
+            if h_proc:
+                buf = ctypes.create_unicode_buffer(260)
+                if self.psapi.GetModuleBaseNameW(h_proc, None, buf, 260):
+                    if buf.value.lower() == "robloxplayerbeta.exe":
+                        results.append((hwnd, pid.value))
+                self.kernel32.CloseHandle(h_proc)
+            return True
+
+        self.user32.EnumWindows(WNDENUMPROC(callback), 0)
+        return results
+
+    def minimize_all_roblox(self) -> int:
+        if not self.is_windows:
+            return 0
+        windows = self._enum_roblox_windows()
+        for hwnd, _ in windows:
+            self.user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+        return len(windows)
+
+    def restore_all_roblox(self) -> int:
+        if not self.is_windows:
+            return 0
+        windows = self._enum_roblox_windows()
+        for hwnd, _ in windows:
+            self.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        return len(windows)
+
+    def trim_ram_roblox(self) -> int:
+        if not self.is_windows:
+            return 0
+        pids = self._enum_roblox_pids()
+        trimmed = 0
+        for pid in set(pids):
+            h_proc = self.kernel32.OpenProcess(
+                self.PROCESS_QUERY_LIMITED_INFORMATION | self.PROCESS_SET_QUOTA, False, pid
+            )
+            if not h_proc:
+                h_proc = self.kernel32.OpenProcess(0x1F0FFF, False, pid)
+            if h_proc:
+                if self.psapi.EmptyWorkingSet(h_proc):
+                    trimmed += 1
+                self.kernel32.CloseHandle(h_proc)
+        return trimmed
+
+    def arrange_roblox_windows(self, width: int = 800, height: int = 600) -> int:
+        """
+        Arrange all Roblox windows into a clean grid on the monitor where the
+        mouse cursor is currently located (default 800x600, or 320x240 in Tiny Window mode).
+        """
+        if not self.is_windows:
+            return 0
+        windows = self._enum_roblox_windows()
+        count = len(windows)
+        if count == 0:
+            return 0
+
+        pt = _POINT()
+        self.user32.GetCursorPos(ctypes.byref(pt))
+        h_mon = self.user32.MonitorFromPoint(pt, self.MONITOR_DEFAULTTONEAREST)
+        mi = _MONITORINFO()
+        mi.cbSize = ctypes.sizeof(_MONITORINFO)
+        if not self.user32.GetMonitorInfoW(h_mon, ctypes.byref(mi)):
+            return 0
+
+        work = mi.rcWork
+        offset_left, offset_right, offset_top, offset_bottom = -5, 10, 0, 30
+        min_w, min_h = max(160, int(width)), max(120, int(height))
+
+        area_l = work.left + offset_left
+        area_r = work.right - offset_right
+        area_t = work.top + offset_top
+        area_b = work.bottom - offset_bottom
+
+        tw = area_r - area_l
+        th = area_b - area_t
+
+        if min_w <= 400:
+            # Compact side-by-side tiling for Tiny Window mode
+            cols = max(1, min(count, tw // (min_w + 6)))
+            h_gap = 6.0
+            v_gap = 6.0
+        else:
+            cols = math.ceil(math.sqrt(count))
+            rows = math.ceil(count / cols)
+            h_gap = (tw - (cols * min_w)) / (cols - 1) if cols > 1 else 0.0
+            v_gap = (th - (rows * min_h)) / (rows - 1) if rows > 1 else 0.0
+
+        restored_any = False
+        for hwnd, _ in windows:
+            if self.user32.IsIconic(hwnd):
+                self.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                restored_any = True
+        if restored_any and (min_w < 800 or min_h < 600):
+            # Allow Windows/DWM to finish un-minimizing before SWP_NOSENDCHANGING resize
+            time.sleep(0.06)
+
+        flags = self.SWP_NOZORDER | self.SWP_NOACTIVATE
+        if min_w < 800 or min_h < 600:
+            # SWP_NOSENDCHANGING suppresses WM_WINDOWPOSCHANGING so Roblox's 800x600 min-size clamp doesn't block resize
+            flags |= self.SWP_NOSENDCHANGING
+
+        for idx, (hwnd, _) in enumerate(windows):
+            c_col = idx % cols
+            c_row = idx // cols
+            pos_x = int(area_l + (c_col * min_w) + (c_col * h_gap))
+            pos_y = int(area_t + (c_row * min_h) + (c_row * v_gap))
+            self.user32.SetWindowPos(hwnd, 0, pos_x, pos_y, min_w, min_h, flags)
+        return count
+
+    def _focus_window(self, hwnd):
+        """Reliably bring a window to foreground using AttachThreadInput when needed."""
+        fg = self.user32.GetForegroundWindow()
+        cur_tid = self.kernel32.GetCurrentThreadId()
+        fg_tid = self.user32.GetWindowThreadProcessId(fg, None) if fg else 0
+        tgt_tid = self.user32.GetWindowThreadProcessId(hwnd, None)
+        attached_fg = False
+        attached_tgt = False
+        try:
+            if fg_tid and fg_tid != cur_tid:
+                attached_fg = bool(self.user32.AttachThreadInput(cur_tid, fg_tid, True))
+            if tgt_tid and tgt_tid != cur_tid and tgt_tid != fg_tid:
+                attached_tgt = bool(self.user32.AttachThreadInput(cur_tid, tgt_tid, True))
+            self.user32.BringWindowToTop(hwnd)
+            self.user32.SetForegroundWindow(hwnd)
+        finally:
+            if attached_tgt:
+                self.user32.AttachThreadInput(cur_tid, tgt_tid, False)
+            if attached_fg:
+                self.user32.AttachThreadInput(cur_tid, fg_tid, False)
+
+    def _send_esc_input(self):
+        scan = self.user32.MapVirtualKeyW(self.VK_ESCAPE, 0)
+        inputs = (_INPUT * 2)()
+        inputs[0].type = self.INPUT_KEYBOARD
+        inputs[0].u.ki.wVk = self.VK_ESCAPE
+        inputs[0].u.ki.wScan = scan
+        inputs[0].u.ki.dwFlags = 0
+        inputs[1].type = self.INPUT_KEYBOARD
+        inputs[1].u.ki.wVk = self.VK_ESCAPE
+        inputs[1].u.ki.wScan = scan
+        inputs[1].u.ki.dwFlags = self.KEYEVENTF_KEYUP
+        self.user32.SendInput(2, ctypes.byref(inputs), ctypes.sizeof(_INPUT))
+
+    def _post_esc_message(self, hwnd):
+        scan = self.user32.MapVirtualKeyW(self.VK_ESCAPE, 0)
+        lparam_down = 1 | (scan << 16)
+        lparam_up = 1 | (scan << 16) | (1 << 30) | (1 << 31)
+        self.user32.PostMessageW(hwnd, self.WM_KEYDOWN, self.VK_ESCAPE, lparam_down)
+        time.sleep(0.02)
+        self.user32.PostMessageW(hwnd, self.WM_KEYUP, self.VK_ESCAPE, lparam_up)
+
+    def maintenance_cycle_roblox(self, mode: str = "normal") -> int:
+        """
+        Anti-AFK & RAM Maintenance cycle across all Roblox windows (ported from Tab Manager):
+        - mode='fast' (F4): 2x Esc per window
+        - mode='normal' (10-min timer): 4x Esc per window
+        Restores minimized windows briefly, presses Esc to reset Roblox AFK timer,
+        re-minimizes windows that were minimized, and trims RAM on all Roblox processes.
+        """
+        if not self.is_windows:
+            return 0
+        if not self._maint_lock.acquire(blocking=False):
+            return -1  # Already running
+        try:
+            windows = self._enum_roblox_windows()
+            if not windows:
+                return 0
+
+            pre_delay = 0.05
+            esc_delay = 0.10
+            esc_count = 2 if mode == "fast" else 4
+
+            clients = [(hwnd, pid, bool(self.user32.IsIconic(hwnd))) for hwnd, pid in windows]
+            for hwnd, _, was_min in clients:
+                if was_min:
+                    self.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                self._focus_window(hwnd)
+                time.sleep(pre_delay)
+                for _ in range(esc_count):
+                    self._send_esc_input()
+                    time.sleep(esc_delay)
+                self._post_esc_message(hwnd)
+                if was_min:
+                    self.user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+
+            self.trim_ram_roblox()
+            return len(clients)
+        finally:
+            self._maint_lock.release()
+
+    def get_process_cmdline(self, pid: int) -> str:
+        """Read command line of a process via NtQueryInformationProcess (no admin needed for same-user procs)."""
+        if not self.is_windows:
+            return ""
+        h_proc = self.kernel32.OpenProcess(self.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not h_proc:
+            return ""
+        try:
+            buf_size = 8192
+            for _ in range(4):
+                buf = ctypes.create_string_buffer(buf_size)
+                ret_len = wintypes.ULONG(0)
+                status = self.ntdll.NtQueryInformationProcess(
+                    h_proc, self.ProcessCommandLineInformation, buf, buf_size, ctypes.byref(ret_len)
+                )
+                if status == 0:
+                    us = _UNICODE_STRING.from_buffer_copy(buf)
+                    if not us.Buffer or us.Length == 0:
+                        return ""
+                    return ctypes.wstring_at(us.Buffer, us.Length // 2)
+                if status == self.STATUS_INFO_LENGTH_MISMATCH:
+                    buf_size = max(buf_size * 2, ret_len.value + 512)
+                else:
+                    return ""
+            return ""
+        finally:
+            self.kernel32.CloseHandle(h_proc)
+
+    def get_process_open_log_files(self, pid: int) -> list:
+        """Safely list open .log disk files held by a process (never blocks on pipes)."""
+        if not self.is_windows:
+            return []
+        h_proc = self.kernel32.OpenProcess(
+            self.PROCESS_QUERY_INFORMATION | self.PROCESS_DUP_HANDLE, False, pid
+        )
+        if not h_proc:
+            return []
+        paths = []
+        try:
+            buf_size = 65536
+            buf = None
+            for _ in range(8):
+                tmp = ctypes.create_string_buffer(buf_size)
+                ret_len = wintypes.ULONG(0)
+                status = self.ntdll.NtQueryInformationProcess(
+                    h_proc, self.ProcessHandleInformation, tmp, buf_size, ctypes.byref(ret_len)
+                )
+                if status == 0:
+                    buf = tmp
+                    break
+                if status == self.STATUS_INFO_LENGTH_MISMATCH:
+                    buf_size = max(buf_size * 2, ret_len.value + 4096)
+                else:
+                    break
+            if buf is None:
+                return []
+
+            count = ctypes.c_size_t.from_buffer(buf, 0).value
+            base_addr = ctypes.addressof(buf) + ctypes.sizeof(ctypes.c_size_t) * 2
+            entry_size = ctypes.sizeof(_PROCESS_HANDLE_TABLE_ENTRY_INFO)
+            cur_proc = self.kernel32.GetCurrentProcess()
+            path_buf = ctypes.create_unicode_buffer(1024)
+
+            for i in range(count):
+                entry = _PROCESS_HANDLE_TABLE_ENTRY_INFO.from_address(base_addr + i * entry_size)
+                if not entry.HandleValue:
+                    continue
+                dup = wintypes.HANDLE()
+                if not self.kernel32.DuplicateHandle(
+                    h_proc, entry.HandleValue, cur_proc, ctypes.byref(dup), 0, False, self.DUPLICATE_SAME_ACCESS
+                ):
+                    continue
+                try:
+                    if self.kernel32.GetFileType(dup) == self.FILE_TYPE_DISK:
+                        n = self.kernel32.GetFinalPathNameByHandleW(dup, path_buf, 1024, 0)
+                        if 0 < n < 1024:
+                            fp = path_buf.value
+                            if fp.startswith("\\\\?\\"):
+                                fp = fp[4:]
+                            if fp.lower().endswith(".log"):
+                                paths.append(fp)
+                finally:
+                    self.kernel32.CloseHandle(dup)
+        finally:
+            self.kernel32.CloseHandle(h_proc)
+        return paths
+
+    def _read_log_snippet(self, path: str, max_bytes: int = 262144) -> str:
+        try:
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                return f.read(max_bytes)
+        except Exception:
+            return ""
+
+    def find_roblox_pids_by_tracker(self, tracker_id: str) -> list:
+        """Find running RobloxPlayerBeta.exe PIDs whose command line contains the given browserTrackerId."""
+        if not self.is_windows or not tracker_id:
+            return []
+        matched = []
+        for pid in self._enum_roblox_pids():
+            cmd = self.get_process_cmdline(pid)
+            if tracker_id in cmd:
+                matched.append(pid)
+        return matched
+
+    def find_roblox_pids_for_account(self, tracked_pids=None, tracker_id: str = "", username: str = "", user_id: str = "") -> list:
+        """
+        Robustly find active RobloxPlayerBeta.exe PIDs for a specific account using 3 layers:
+        1) Tracked PIDs + child processes spawned by them (parent_pid in tracked_pids)
+        2) Command line containing `browserTrackerId`
+        3) Open Roblox `.log` file held by each running process containing `tracker_id`, `user_id`, or `username`
+        """
+        if not self.is_windows:
+            return []
+        proc_map = self._enum_roblox_process_map()
+        if not proc_map:
+            return []
+
+        active_pids = set(proc_map.keys())
+        tracked_set = set(tracked_pids or [])
+        matched = set()
+
+        # Layer 1: Direct tracked PIDs + any descendant Roblox processes
+        if tracked_set:
+            matched.update(tracked_set & active_pids)
+            changed = True
+            known_parents = set(tracked_set) | matched
+            while changed:
+                changed = False
+                for pid, ppid in proc_map.items():
+                    if ppid in known_parents and pid not in matched:
+                        matched.add(pid)
+                        known_parents.add(pid)
+                        changed = True
+
+        # Layer 2: Command line browserTrackerId match
+        if tracker_id:
+            for pid in active_pids:
+                if pid in matched:
+                    continue
+                if tracker_id in self.get_process_cmdline(pid):
+                    matched.add(pid)
+
+        # Layer 3: Open log file content match (works even across launcher restarts or Delay=0!)
+        if not matched and (tracker_id or user_id or (username and username.lower() != "unknown")):
+            uid_pattern = (
+                re.compile(rf'(?:"?userid"?\s*[:=]\s*["\']?{re.escape(str(user_id))}\b)', re.IGNORECASE)
+                if user_id
+                else None
+            )
+            uname_pattern = (
+                re.compile(rf'(?<![A-Za-z0-9_]){re.escape(username)}(?![A-Za-z0-9_])', re.IGNORECASE)
+                if (username and username.lower() != "unknown")
+                else None
+            )
+            for pid in active_pids:
+                for log_path in self.get_process_open_log_files(pid):
+                    txt = self._read_log_snippet(log_path)
+                    if not txt:
+                        continue
+                    if tracker_id and tracker_id in txt:
+                        matched.add(pid)
+                        break
+                    if uid_pattern and uid_pattern.search(txt):
+                        matched.add(pid)
+                        break
+                    if uname_pattern and uname_pattern.search(txt):
+                        matched.add(pid)
+                        break
+
+        return sorted(matched)
+
+    def terminate_roblox_pids(self, pids) -> list:
+        """Terminate only currently active RobloxPlayerBeta.exe processes matching `pids`. Returns closed PIDs."""
+        if not self.is_windows or not pids:
+            return []
+        active_roblox = set(self._enum_roblox_pids())
+        closed = []
+        for pid in sorted(set(pids)):
+            if pid not in active_roblox:
+                continue
+            h_proc = self.kernel32.OpenProcess(self.PROCESS_TERMINATE, False, pid)
+            if h_proc:
+                try:
+                    if self.kernel32.TerminateProcess(h_proc, 0):
+                        closed.append(pid)
+                finally:
+                    self.kernel32.CloseHandle(h_proc)
+        return closed
+
+    def close_all_roblox(self) -> int:
+        """Terminate all running RobloxPlayerBeta.exe processes."""
+        return len(self.terminate_roblox_pids(self._enum_roblox_pids()))
+
+    def close_roblox_pids_graceful(self, pids, wait_sec: float = 0.8) -> list:
+        """
+        Gently close matching Roblox windows via WM_CLOSE first, wait briefly for
+        clean exit, then force-terminate any remaining PIDs. Returns closed PIDs.
+        """
+        if not self.is_windows or not pids:
+            return []
+        active_roblox = set(self._enum_roblox_pids())
+        targets = sorted(set(pids) & active_roblox)
+        if not targets:
+            return []
+
+        target_set = set(targets)
+        for hwnd, pid in self._enum_roblox_windows():
+            if pid in target_set:
+                try:
+                    self.user32.PostMessageW(hwnd, self.WM_CLOSE, 0, 0)
+                except Exception:
+                    pass
+
+        deadline = time.time() + max(0.1, wait_sec)
+        while time.time() < deadline:
+            still_alive = set(self._enum_roblox_pids()) & target_set
+            if not still_alive:
+                return targets
+            time.sleep(0.1)
+
+        remaining = sorted(set(self._enum_roblox_pids()) & target_set)
+        if remaining:
+            self.terminate_roblox_pids(remaining)
+        return targets
+
+    # --- Error 773 Fix (Exclusive Lock on RobloxCookies.dat) ---
+    @staticmethod
+    def get_roblox_cookies_path() -> str:
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        if not local_app:
+            return ""
+        return os.path.join(local_app, "Roblox", "LocalStorage", "RobloxCookies.dat")
+
+    def is_773_fix_active(self) -> bool:
+        return bool(self.cookies_lock_handle)
+
+    def enable_773_fix(self, custom_path: str = None):
+        """
+        Acquire an exclusive Win32 file lock (dwShareMode=0) on RobloxCookies.dat
+        to prevent multi-client cookie corruption / Error 773 teleports.
+        """
+        if not self.is_windows:
+            return False, "Error 773 Fix is only supported on Windows."
+        if self.cookies_lock_handle:
+            return True, "Error 773 Fix active (RobloxCookies.dat locked)."
+
+        path = custom_path or self.get_roblox_cookies_path()
+        if not path or not os.path.isfile(path):
+            return False, "RobloxCookies.dat not found yet (launch Roblox once first)."
+
+        handle = self.kernel32.CreateFileW(
+            path,
+            self.GENERIC_READ | self.GENERIC_WRITE,
+            0,  # dwShareMode = 0 (exclusive lock)
+            None,
+            self.OPEN_EXISTING,
+            self.FILE_ATTRIBUTE_NORMAL,
+            None,
+        )
+        if not handle or handle == self.INVALID_HANDLE_VALUE:
+            err = ctypes.get_last_error()
+            if err == 32:
+                return False, "RobloxCookies.dat is currently in use (close Roblox or another launcher, then retry)."
+            return False, f"Failed to lock RobloxCookies.dat (WinError {err})."
+
+        self.cookies_lock_handle = handle
+        self.cookies_lock_path = path
+        return True, "Error 773 Fix active (RobloxCookies.dat locked)."
+
+    def disable_773_fix(self):
+        if self.is_windows and self.cookies_lock_handle:
+            try:
+                self.kernel32.CloseHandle(self.cookies_lock_handle)
+            except Exception:
+                pass
+            self.cookies_lock_handle = None
+            self.cookies_lock_path = ""
+
+    # --- Roblox Log Disconnect Detection (for Auto-Relaunch Watcher) ---
+    def _read_log_tail(self, path: str, max_bytes: int = 131072) -> str:
+        try:
+            size = os.path.getsize(path)
+            with open(path, "rb") as f:
+                if size > max_bytes:
+                    f.seek(size - max_bytes)
+                return f.read().decode("utf-8", errors="ignore")
+        except Exception:
+            return ""
+
+    @staticmethod
+    def detect_disconnect_in_log_text(text: str):
+        """
+        Inspect a Roblox client log tail and determine whether the client has
+        disconnected or returned to the Lua app AFTER its latest game join.
+        Returns (is_disconnected: bool, reason: str).
+        """
+        if not text:
+            return False, ""
+        join_matches = list(re.finditer(r"!\s*Joining game|GameJoinLoadTime|\[FLog::GameJoinUtil\]", text, re.IGNORECASE))
+        last_join_pos = join_matches[-1].start() if join_matches else -1
+
+        disc_patterns = [
+            (r"Sending disconnect with reason:\s*([^\r\n]+)", "Disconnect"),
+            (r"Connection lost[^\r\n]*", "Connection lost"),
+            (r"Lost connection to the game server[^\r\n]*", "Lost connection"),
+            (r"returnToLuaApp:[^\r\n]*", "Returned to Roblox App"),
+            (r"ErrorPrompt[^\r\n]*(?:Disconnected|Kick|Same account|Error Code:\s*\d+)[^\r\n]*", "Error Prompt"),
+        ]
+        latest_pos = -1
+        latest_reason = ""
+        for pat, label in disc_patterns:
+            for m in re.finditer(pat, text, re.IGNORECASE):
+                if m.start() > latest_pos:
+                    latest_pos = m.start()
+                    snippet = m.group(1).strip() if m.lastindex else m.group(0).strip()
+                    latest_reason = f"{label}: {snippet[:60]}" if snippet else label
+
+        if latest_pos > last_join_pos and latest_pos >= 0:
+            return True, latest_reason
+        return False, ""
+
+    def check_process_log_disconnected(self, pid: int):
+        """Check open Roblox .log file(s) of `pid` for disconnect / kick events."""
+        if not self.is_windows or not pid:
+            return False, ""
+        for log_path in self.get_process_open_log_files(pid):
+            tail = self._read_log_tail(log_path)
+            disc, reason = self.detect_disconnect_in_log_text(tail)
+            if disc:
+                return True, reason
+        return False, ""
+
+
+
+def apply_dark_titlebar(window) -> bool:
+    """Apply Windows 10/11 dark titlebar (DWMWA_USE_IMMERSIVE_DARK_MODE) to a Tk/Toplevel window."""
+    if sys.platform != "win32":
+        return False
+    try:
+        window.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(window.winfo_id())
+        if not hwnd:
+            hwnd = window.winfo_id()
+        val = ctypes.c_int(1)
+        for attr in (20, 19):
+            res = ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                wintypes.HWND(hwnd),
+                ctypes.c_uint(attr),
+                ctypes.byref(val),
+                ctypes.sizeof(val),
+            )
+            if res == 0:
+                return True
+    except Exception:
+        pass
+    return False

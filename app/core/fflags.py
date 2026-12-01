@@ -1,0 +1,356 @@
+"""FPS cap, Low-Graphics (GlobalBasicSettings_13.xml) & custom ClientAppSettings.json patcher."""
+
+import json
+import os
+import re
+import shutil
+import sys
+
+if sys.platform == "win32":
+    import winreg
+
+
+class ClientSettingsPatcher:
+    """
+    Pure-stdlib patcher for Roblox's ClientSettings/ClientAppSettings.json.
+    Supports FPS capping/unlocking (great for low-FPS farming or high-FPS play),
+    lightweight low-graphics FFlags preset, and custom JSON overrides.
+    """
+    # Official Roblox ClientAppSettings.json Allowlisted Potato Mode FFlags
+    POTATO_FFLAGS = {
+        "DFFlagTextureQualityOverrideEnabled": True,
+        "DFIntTextureQualityOverride": 0,
+        "DFFlagDebugPauseVoxelizer": True,
+        "FFlagDebugSkyGray": True,
+        "FIntDebugForceMSAASamples": 1,
+        "DFIntDebugFRMQualityLevelOverride": 1,
+        "FIntFRMMinGrassDistance": 0,
+        "FIntFRMMaxGrassDistance": 0,
+        "FIntGrassMovementReducedMotionFactor": 0,
+        "DFIntCSGLevelOfDetailSwitchingDistance": 0,
+        "DFIntCSGLevelOfDetailSwitchingDistanceL12": 0,
+        "DFIntCSGLevelOfDetailSwitchingDistanceL23": 0,
+        "DFIntCSGLevelOfDetailSwitchingDistanceL34": 0,
+    }
+    LOW_GFX_FFLAGS = POTATO_FFLAGS
+
+    @staticmethod
+    def find_roblox_version_dirs() -> list:
+        """Find installed Roblox version directories containing RobloxPlayerBeta.exe (newest first)."""
+        candidates = []
+        seen = set()
+
+        def add_dir(d: str):
+            if not d:
+                return
+            norm = os.path.normpath(d)
+            key = norm.lower()
+            exe = os.path.join(norm, "RobloxPlayerBeta.exe")
+            if key not in seen and os.path.isfile(exe):
+                seen.add(key)
+                try:
+                    mtime = os.path.getmtime(exe)
+                except OSError:
+                    mtime = 0.0
+                candidates.append((mtime, norm))
+
+        # 1) Windows Registry (most authoritative active Roblox client path)
+        if sys.platform == "win32":
+            for reg_path in (r"roblox-player\DefaultIcon", r"roblox\DefaultIcon", r"roblox-player\shell\open\command"):
+                try:
+                    with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, reg_path) as k:
+                        val, _ = winreg.QueryValueEx(k, "")
+                        if val:
+                            m = re.search(r'([A-Za-z]:\\[^"\r\n,]+?RobloxPlayer(?:Beta|Launcher)\.exe)', str(val), re.IGNORECASE)
+                            if m:
+                                add_dir(os.path.dirname(m.group(1)))
+                except OSError:
+                    pass
+
+        # 2) Standard Roblox Versions folders
+        roots = []
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        if local_app:
+            roots.append(os.path.join(local_app, "Roblox", "Versions"))
+        for pf in (os.environ.get("PROGRAMFILES(X86)", ""), os.environ.get("PROGRAMFILES", "")):
+            if pf:
+                roots.append(os.path.join(pf, "Roblox", "Versions"))
+
+        for root in roots:
+            if not os.path.isdir(root):
+                continue
+            try:
+                for entry in os.listdir(root):
+                    if entry.lower().startswith("version-"):
+                        add_dir(os.path.join(root, entry))
+            except OSError:
+                pass
+
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        return [d for _, d in candidates]
+
+    @staticmethod
+    def get_active_version_dir():
+        dirs = ClientSettingsPatcher.find_roblox_version_dirs()
+        return dirs[0] if dirs else None
+
+    @staticmethod
+    def get_settings_path(version_dir: str) -> str:
+        return os.path.join(version_dir, "ClientSettings", "ClientAppSettings.json")
+
+    @staticmethod
+    def read_settings(version_dir: str) -> dict:
+        if not version_dir:
+            return {}
+        path = ClientSettingsPatcher.get_settings_path(version_dir)
+        if not os.path.isfile(path):
+            return {}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    @staticmethod
+    def apply_settings(
+        version_dir: str,
+        fps_enabled: bool = False,
+        fps_value: int = 60,
+        low_gfx: bool = False,
+        custom_json_path: str = "",
+    ):
+        """Write ClientSettings/ClientAppSettings.json into `version_dir`."""
+        if not version_dir or not os.path.isdir(version_dir):
+            return False, "Roblox installation directory not found."
+
+        settings_dir = os.path.join(version_dir, "ClientSettings")
+        os.makedirs(settings_dir, exist_ok=True)
+        target_path = os.path.join(settings_dir, "ClientAppSettings.json")
+
+        data = {}
+        custom_json_path = (custom_json_path or "").strip()
+        if custom_json_path:
+            if not os.path.isfile(custom_json_path):
+                return False, f"Custom FFlags JSON not found: {custom_json_path}"
+            try:
+                with open(custom_json_path, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
+                if not isinstance(loaded, dict):
+                    return False, "Custom FFlags file must contain a JSON object ({...})."
+                data.update(loaded)
+            except Exception as e:
+                return False, f"Invalid Custom FFlags JSON: {e}"
+        else:
+            # Preserve any existing unrelated flags already in ClientAppSettings.json
+            existing = ClientSettingsPatcher.read_settings(version_dir)
+            data.update(existing)
+            # Clear our managed keys before re-applying
+            for k in ClientSettingsPatcher.LOW_GFX_FFLAGS:
+                data.pop(k, None)
+            if not fps_enabled:
+                data.pop("DFIntTaskSchedulerTargetFps", None)
+
+        if low_gfx:
+            data.update(ClientSettingsPatcher.LOW_GFX_FFLAGS)
+
+        if fps_enabled:
+            safe_fps = max(1, min(9999, int(fps_value)))
+            data["DFIntTaskSchedulerTargetFps"] = safe_fps
+
+        if not data:
+            # Nothing left to configure — clean up file if present
+            if os.path.isfile(target_path):
+                try:
+                    os.remove(target_path)
+                except OSError:
+                    pass
+            return True, f"ClientAppSettings.json cleared ({os.path.basename(version_dir)})."
+
+        try:
+            with open(target_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2, sort_keys=True)
+            parts = []
+            if fps_enabled:
+                parts.append(f"FPS={data['DFIntTaskSchedulerTargetFps']}")
+            if low_gfx:
+                parts.append("Potato-FFlags")
+            if custom_json_path:
+                parts.append(f"Custom={os.path.basename(custom_json_path)}")
+            summary = ", ".join(parts) if parts else f"{len(data)} flag(s)"
+            return True, f"Applied ClientAppSettings ({summary}) -> {os.path.basename(version_dir)}"
+        except Exception as e:
+            return False, f"Failed writing ClientAppSettings.json: {e}"
+
+    @staticmethod
+    def get_global_settings_path() -> str:
+        """Locate Roblox's native GlobalBasicSettings_13.xml (honored by modern Roblox)."""
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        if not local_app:
+            return ""
+        for p in (
+            os.path.join(local_app, "Roblox", "GlobalBasicSettings_13.xml"),
+            os.path.join(local_app, "Roblox", "Settings", "GlobalBasicSettings_13.xml"),
+        ):
+            if os.path.isfile(p):
+                return p
+        return os.path.join(local_app, "Roblox", "GlobalBasicSettings_13.xml")
+
+    @staticmethod
+    def _set_xml_prop(xml_text: str, tag_type: str, prop_name: str, value: str) -> str:
+        pattern = re.compile(
+            rf'(<{re.escape(tag_type)}\s+name="{re.escape(prop_name)}"\s*>)([^<]*)(</{re.escape(tag_type)}>)'
+        )
+        if pattern.search(xml_text):
+            return pattern.sub(rf"\g<1>{value}\g<3>", xml_text, count=1)
+        # Insert before </Properties> if missing
+        insertion = f'\t\t\t<{tag_type} name="{prop_name}">{value}</{tag_type}>\n\t\t</Properties>'
+        if "</Properties>" in xml_text:
+            return xml_text.replace("</Properties>", insertion, 1)
+        return xml_text
+
+    @staticmethod
+    def _set_xml_vector2(xml_text: str, prop_name: str, x_val: int, y_val: int) -> str:
+        pattern = re.compile(
+            rf'(<Vector2\s+name="{re.escape(prop_name)}"\s*>\s*<X>)[^<]*(</X>\s*<Y>)[^<]*(</Y>\s*</Vector2>)',
+            re.DOTALL,
+        )
+        if pattern.search(xml_text):
+            return pattern.sub(rf"\g<1>{x_val}\g<2>{y_val}\g<3>", xml_text, count=1)
+        insertion = (
+            f'\t\t\t<Vector2 name="{prop_name}">\n'
+            f"\t\t\t\t<X>{x_val}</X>\n"
+            f"\t\t\t\t<Y>{y_val}</Y>\n"
+            f"\t\t\t</Vector2>\n\t\t</Properties>"
+        )
+        if "</Properties>" in xml_text:
+            return xml_text.replace("</Properties>", insertion, 1)
+        return xml_text
+
+    @staticmethod
+    def read_global_settings_summary(xml_path: str = None) -> dict:
+        """Read current FramerateCap, SavedQualityLevel, GraphicsQualityLevel, MasterVolume & StartScreenSize."""
+        path = xml_path or ClientSettingsPatcher.get_global_settings_path()
+        if not path or not os.path.isfile(path):
+            return {}
+        try:
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                txt = f.read()
+        except OSError:
+            return {}
+        out = {}
+        for prop in ("FramerateCap", "SavedQualityLevel", "GraphicsQualityLevel", "MasterVolume"):
+            m = re.search(rf'<[A-Za-z0-9_]+\s+name="{prop}"\s*>([^<]*)</[A-Za-z0-9_]+>', txt)
+            if m:
+                out[prop] = m.group(1).strip()
+        vm = re.search(r'<Vector2\s+name="StartScreenSize"\s*>\s*<X>([^<]*)</X>\s*<Y>([^<]*)</Y>\s*</Vector2>', txt, re.DOTALL)
+        if vm:
+            out["StartScreenSize"] = f"{vm.group(1).strip()}x{vm.group(2).strip()}"
+        return out
+
+    @staticmethod
+    def apply_global_settings(
+        fps_enabled: bool = False,
+        fps_value: int = 60,
+        low_gfx: bool = False,
+        mute_volume: bool = False,
+        tiny_window: bool = False,
+        xml_path: str = None,
+    ):
+        """
+        Patch Roblox's native GlobalBasicSettings_13.xml directly:
+        - FramerateCap (FPS limit — works on Roblox 2025/2026 even with FFlag allowlist!)
+        - SavedQualityLevel=1, GraphicsQualityLevel=1, ReducedMotion=true, Fullscreen=false (Low Graphics)
+        - MasterVolume=0 (Mute audio for AFK farming)
+        - StartScreenSize=320x240, Fullscreen=false, StartMaximized=false (Tiny Window mode)
+        Saves a one-time `.bak` copy before first edit so Reset to Default can restore original settings.
+        """
+        path = xml_path or ClientSettingsPatcher.get_global_settings_path()
+        if not path or not os.path.isfile(path):
+            return False, "GlobalBasicSettings_13.xml not found (launch Roblox once first)."
+
+        if not (fps_enabled or low_gfx or mute_volume or tiny_window):
+            return True, "No GlobalBasicSettings changes enabled."
+
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                xml_text = f.read()
+        except Exception as e:
+            return False, f"Failed reading GlobalBasicSettings_13.xml: {e}"
+
+        bak_path = path + ".bak"
+        if not os.path.isfile(bak_path):
+            try:
+                shutil.copy2(path, bak_path)
+            except OSError:
+                pass
+
+        parts = []
+        if fps_enabled:
+            safe_fps = max(1, min(9999, int(fps_value)))
+            xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "int", "FramerateCap", str(safe_fps))
+            parts.append(f"FramerateCap={safe_fps}")
+
+        if low_gfx:
+            xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "token", "SavedQualityLevel", "1")
+            xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "int", "GraphicsQualityLevel", "1")
+            xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "bool", "ReducedMotion", "true")
+            xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "bool", "Fullscreen", "false")
+            parts.append("Graphics=Min(1/10)")
+
+        if mute_volume:
+            xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "float", "MasterVolume", "0")
+            parts.append("Volume=Muted")
+
+        if tiny_window:
+            xml_text = ClientSettingsPatcher._set_xml_vector2(xml_text, "StartScreenSize", 320, 240)
+            xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "bool", "Fullscreen", "false")
+            xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "bool", "StartMaximized", "false")
+            parts.append("Window=320x240")
+
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(xml_text)
+            return True, f"Updated GlobalBasicSettings_13.xml ({', '.join(parts)})"
+        except Exception as e:
+            return False, f"Failed writing GlobalBasicSettings_13.xml: {e}"
+
+    @staticmethod
+    def reset_global_settings(xml_path: str = None):
+        """Restore GlobalBasicSettings_13.xml from backup if present, else reset to balanced defaults."""
+        path = xml_path or ClientSettingsPatcher.get_global_settings_path()
+        if not path or not os.path.isfile(path):
+            return True, "GlobalBasicSettings_13.xml not found."
+        bak_path = path + ".bak"
+        if os.path.isfile(bak_path):
+            try:
+                shutil.copy2(bak_path, path)
+                os.remove(bak_path)
+                return True, "Restored original GlobalBasicSettings_13.xml from backup."
+            except Exception as e:
+                return False, f"Failed restoring backup: {e}"
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                xml_text = f.read()
+            xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "int", "FramerateCap", "60")
+            xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "token", "SavedQualityLevel", "0")
+            xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "bool", "ReducedMotion", "false")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(xml_text)
+            return True, "Reset GlobalBasicSettings_13.xml to defaults (60 FPS, Auto Graphics)."
+        except Exception as e:
+            return False, f"Failed resetting GlobalBasicSettings_13.xml: {e}"
+
+    @staticmethod
+    def reset_settings(version_dir: str):
+        if not version_dir:
+            return False, "Roblox installation directory not found."
+        path = ClientSettingsPatcher.get_settings_path(version_dir)
+        if not os.path.isfile(path):
+            return True, "Already at default (no ClientAppSettings.json found)."
+        try:
+            os.remove(path)
+            return True, f"Removed ClientAppSettings.json from {os.path.basename(version_dir)}."
+        except Exception as e:
+            return False, f"Failed to remove ClientAppSettings.json: {e}"
+
