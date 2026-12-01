@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from app.config import THEME
+from app.ui.scrolling import register_wheel_scroll
 from app.ui.theme import format_short_target, make_btn
 
 
@@ -106,7 +107,7 @@ class AccountsView(tk.Frame):
 
         self.rows_frame.bind("<Configure>", self._on_rows_configure)
         self.canvas.bind("<Configure>", self._on_canvas_configure)
-        self.canvas.bind("<MouseWheel>", self._on_mousewheel)
+        register_wheel_scroll(self.canvas, self.rows_frame)
         self.canvas.bind("<Control-KeyPress>", self._on_ctrl_key)
 
         # Right-click context menu for account rows
@@ -140,10 +141,6 @@ class AccountsView(tk.Frame):
 
     def _on_canvas_configure(self, event):
         self.canvas.itemconfigure(self._canvas_win, width=event.width)
-
-    def _on_mousewheel(self, event):
-        if self.rows_frame.winfo_reqheight() > self.canvas.winfo_height():
-            self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
 
     def _on_ctrl_key(self, event):
         if event.keycode == 67:  # Ctrl+C
@@ -455,7 +452,6 @@ class AccountsView(tk.Frame):
                 w.bind("<Button-1>", lambda e, i=idx: self._select_row(i, e))
                 w.bind("<Double-1>", lambda _e, i=idx: self._on_row_double_click(i))
                 w.bind("<Button-3>", lambda e, i=idx: self._on_row_right_click(i, e))
-                w.bind("<MouseWheel>", self._on_mousewheel)
 
             if idx < len(accounts) - 1:
                 tk.Frame(self.rows_frame, bg=THEME["border"], height=1).pack(fill="x", padx=8)

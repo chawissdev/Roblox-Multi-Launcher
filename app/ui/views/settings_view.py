@@ -5,10 +5,11 @@ from tkinter import ttk
 
 from app.config import THEME
 from app.core.profiles import PROFILE_ORDER, PROFILES
+from app.ui.scrolling import register_wheel_scroll
 from app.ui.theme import attach_tooltip, make_btn, make_check, make_entry, make_section
 
 PROFILE_TOOLTIPS = {
-    "eco": "30 FPS · lowest graphics · Potato FFlags · muted · auto-trim RAM",
+    "eco": "30 FPS · lowest graphics · muted · auto-trim RAM",
     "balanced": "60 FPS · lowest graphics · sound on · auto-trim RAM",
     "max": "240 FPS · automatic graphics · sound on · no auto-trim",
 }
@@ -36,7 +37,7 @@ class SettingsView(tk.Frame):
 
         self.inner.bind("<Configure>", lambda _e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
         self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self._win, width=e.width))
-        self.canvas.bind("<MouseWheel>", self._on_mousewheel)
+        register_wheel_scroll(self.canvas, self.inner)
 
         # Section 0: One-click performance profiles
         p_sec = make_section(self.inner, "PERFORMANCE PROFILE")
@@ -129,18 +130,6 @@ class SettingsView(tk.Frame):
         ).pack(side="left", padx=(0, 12))
         make_check(gfx_row, "Mute Audio", self.app.mute_vol_var, cmd=self.app._on_fflags_toggle, font_size=8).pack(side="left")
 
-        potato_row = tk.Frame(f_sec, bg=THEME["card"])
-        potato_row.pack(fill="x", pady=(0, 4))
-        potato_chk = make_check(
-            potato_row, "Potato FFlags (allowlisted only)", self.app.potato_fflags_var, cmd=self.app._on_fflags_toggle, font_size=8
-        )
-        potato_chk.pack(side="left")
-        attach_tooltip(
-            potato_chk,
-            "Lower textures, no grass, simpler parts. Uses only flags on Roblox's allowlist; "
-            "re-applied before every launch because Roblox updates wipe them.",
-        )
-
         cust_row = tk.Frame(f_sec, bg=THEME["card"])
         cust_row.pack(fill="x", pady=(0, 5))
         tk.Label(cust_row, text="Custom JSON:", bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 8)).pack(side="left")
@@ -174,6 +163,3 @@ class SettingsView(tk.Frame):
             else:
                 btn.config(bg=THEME["surface"], fg=THEME["fg_dim"])
 
-    def _on_mousewheel(self, event):
-        if self.inner.winfo_reqheight() > self.canvas.winfo_height():
-            self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
