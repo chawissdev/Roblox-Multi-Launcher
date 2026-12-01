@@ -194,7 +194,8 @@ class WindowToolsMixin:
     def _change_password(self):
         pw = simpledialog.askstring(
             "Change Master Password",
-            "Enter new master password (leave blank to disable encryption):",
+            "Enter a new master password,\n"
+            "or leave blank to protect accounts with your Windows account instead (no password):",
             show="*",
             parent=self,
         )
@@ -203,4 +204,8 @@ class WindowToolsMixin:
             return
         self.master_password = pw
         self._save_accounts()
-        self._set_status("Master password updated and accounts saved.", log=True)
+        self._update_protection_label()
+        if pw:
+            self._set_status("Master password updated and accounts saved.", log=True)
+        else:
+            self._set_status("Accounts are now protected by your Windows account (no password).", log=True)

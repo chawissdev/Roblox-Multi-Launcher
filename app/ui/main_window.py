@@ -93,6 +93,7 @@ class RobloxLauncherApp(
         self.auto_trim_10m_var = tk.BooleanVar(value=True)
         self.anti_afk_10m_var = tk.BooleanVar(value=False)
         self.periodic_status_var = tk.StringVar(value="Off")
+        self.protection_var = tk.StringVar(value="")
         self.hotkeys_var = tk.BooleanVar(value=True)
 
         # Watcher settings

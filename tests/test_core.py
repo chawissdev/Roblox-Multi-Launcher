@@ -81,11 +81,10 @@ class CryptoAndStorageTests(unittest.TestCase):
     def test_storage_strips_runtime_fields(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "accounts.enc.json")
-            AccountStorage(path).save([{"username": "demo", "_pids": [1]}], {"x": 1}, password="")
-            with open(path, encoding="utf-8") as f:
-                saved = json.load(f)
+            storage = AccountStorage(path)
+            storage.save([{"username": "demo", "_pids": [1]}], {"x": 1}, password="pw")
+            saved = storage.decrypt(storage.read_raw(), "pw")
             self.assertEqual(saved["accounts"], [{"username": "demo"}])
-            self.assertFalse(saved["encrypted"])
 
 
 class GlobalSettingsXmlTests(unittest.TestCase):

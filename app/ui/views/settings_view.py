@@ -142,6 +142,9 @@ class SettingsView(tk.Frame):
             sec_row, "Hide Usernames (Streamer Mode)", self.app.hide_user_var, cmd=self.app._toggle_hide_usernames, font_size=8
         ).pack(side="left")
         make_btn(sec_row, "🔑 Change Password", self.app._change_password, padx=9, pady=2, font_size=8).pack(side="right")
+        tk.Label(
+            sec_row, textvariable=self.app.protection_var, bg=THEME["card"], fg=THEME["fg_muted"], font=("Segoe UI", 8)
+        ).pack(side="right", padx=(0, 8))
 
     def highlight_profile(self, active_key):
         """Show which profile matches the current settings (None = Custom, nothing highlighted)."""

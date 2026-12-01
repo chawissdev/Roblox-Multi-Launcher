@@ -1,10 +1,13 @@
 """Settings persistence and account list actions (add/edit/remove/check)."""
 
+import os
 import sys
 import threading
+import time
 from tkinter import messagebox, simpledialog
 
 from app.config import THEME
+from app.core import dpapi
 from app.core.cdp_login import BrowserLoginHelper
 from app.core.roblox_api import RobloxAPI
 from app.ui.dialogs.account_dialog import AccountDialog
@@ -95,17 +98,28 @@ class AccountsMixin:
         if not self.storage.exists():
             pw = simpledialog.askstring(
                 "Create Master Password",
-                "Set a master password to encrypt your cookies locally\n(Leave blank to save without password):",
+                "Set a master password to encrypt your cookies,\n"
+                "or leave blank to protect them with your Windows account (no password needed):",
                 show="*",
                 parent=self,
             )
             self.master_password = pw or ""
             self._save_accounts()
             self._refresh_table()
+            self._update_protection_label()
             return
 
         raw = self.storage.read_raw()
-        if raw.get("encrypted"):
+        scheme = self.storage.scheme(raw)
+        if scheme == "dpapi":
+            try:
+                data = self.storage.decrypt_windows(raw)
+            except ValueError:
+                self._handle_unreadable_windows_file()
+                return
+            self.master_password = ""
+            self._load_data(data)
+        elif scheme == "password":
             for _ in range(3):
                 pw = simpledialog.askstring("Unlock Accounts", "Enter Master Password:", show="*", parent=self)
                 if pw is None:
@@ -113,20 +127,60 @@ class AccountsMixin:
                     sys.exit(0)
                 try:
                     data = self.storage.decrypt(raw, pw)
-                    self.master_password = pw
-                    self.accounts = data.get("accounts", [])
-                    self._apply_settings(data.get("settings") or {})
-                    self._refresh_table()
-                    return
                 except Exception:
                     messagebox.showerror("Wrong Password", "Incorrect password. Try again.", parent=self)
+                    continue
+                self.master_password = pw
+                self._load_data(data)
+                break
+            else:
+                self.destroy()
+                sys.exit(0)
+        else:
+            # Legacy unencrypted file: load it, then re-save protected by the Windows account.
+            self.master_password = ""
+            self._load_data(raw)
+            try:
+                self._save_accounts()
+                self._append_log("Accounts file was not encrypted; it is now protected with your Windows account.")
+            except Exception as e:
+                self._append_log(f"WARNING: could not protect accounts file: {e}")
+        self._update_protection_label()
+
+    def _load_data(self, data: dict):
+        self.accounts = data.get("accounts", [])
+        self._apply_settings(data.get("settings") or {})
+        self._refresh_table()
+
+    def _handle_unreadable_windows_file(self):
+        """The file was protected by another Windows user/PC (or Windows was reinstalled)."""
+        start_fresh = messagebox.askyesno(
+            "Cannot Unlock Accounts",
+            "This accounts file was protected by a different Windows account or PC "
+            "(or Windows was reinstalled), so it can't be opened here.\n\n"
+            "Start with an empty account list? The unreadable file will be kept as a .bak copy.",
+            parent=self,
+        )
+        if not start_fresh:
             self.destroy()
             sys.exit(0)
+        backup = f"{self.storage.data_file}.unreadable-{int(time.time())}.bak"
+        os.replace(self.storage.data_file, backup)
+        self.master_password = ""
+        self.accounts = []
+        self._save_accounts()
+        self._refresh_table()
+        self._update_protection_label()
+        self._append_log(f"Unreadable accounts file kept as {os.path.basename(backup)}.")
+
+    def _update_protection_label(self):
+        if self.master_password:
+            text = "Protection: master password"
+        elif dpapi.available():
+            text = "Protection: Windows account (no password)"
         else:
-            self.master_password = ""
-            self.accounts = raw.get("accounts", [])
-            self._apply_settings(raw.get("settings") or {})
-            self._refresh_table()
+            text = "Protection: none (file is not encrypted)"
+        self.protection_var.set(text)
 
     def _save_accounts(self):
         self.storage.save(self.accounts, self._collect_settings(), self.master_password or "")
