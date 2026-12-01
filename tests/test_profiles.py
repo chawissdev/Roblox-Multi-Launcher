@@ -6,6 +6,9 @@ from app.core.profiles import PROFILE_KEYS, PROFILE_ORDER, PROFILES, detect_prof
 
 
 class ProfileDefinitionTests(unittest.TestCase):
+    def test_potato_fflags_removed(self):
+        self.assertNotIn("potato_fflags", PROFILE_KEYS)
+
     def test_order_and_labels(self):
         self.assertEqual(PROFILE_ORDER, ("eco", "balanced", "max"))
         for key in PROFILE_ORDER:
@@ -19,14 +22,12 @@ class ProfileDefinitionTests(unittest.TestCase):
     def test_eco_is_lightest(self):
         eco = profile_settings("eco")
         self.assertTrue(eco["low_gfx"])
-        self.assertTrue(eco["potato_fflags"])
         self.assertTrue(eco["mute_volume"])
         self.assertTrue(eco["auto_trim_10m"])
         self.assertLess(int(eco["fps_value"]), int(profile_settings("balanced")["fps_value"]))
 
     def test_max_restores_quality(self):
         self.assertFalse(profile_settings("max")["low_gfx"])
-        self.assertFalse(profile_settings("max")["potato_fflags"])
         self.assertTrue(PROFILES["max"].auto_graphics)
         self.assertFalse(PROFILES["eco"].auto_graphics)
 

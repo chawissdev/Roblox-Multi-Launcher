@@ -77,7 +77,6 @@ class FFlagsMixin:
             "fps_enabled": self.fps_enabled_var,
             "fps_value": self.fps_value_var,
             "low_gfx": self.low_gfx_var,
-            "potato_fflags": self.potato_fflags_var,
             "mute_volume": self.mute_vol_var,
             "auto_trim_10m": self.auto_trim_10m_var,
         }
@@ -137,15 +136,13 @@ class FFlagsMixin:
             if not ok:
                 all_ok = False
 
-        # ClientAppSettings.json: potato preset and/or custom JSON. Also runs when both are off
-        # but a file exists, so unticking Potato FFlags removes them again.
-        potato = self.potato_fflags_var.get()
+        # ClientAppSettings.json: custom JSON, or clean up flags older versions wrote.
         custom_path = self.custom_fflags_var.get().strip()
         ver_dir = ClientSettingsPatcher.get_active_version_dir()
         has_json = bool(ver_dir) and os.path.isfile(ClientSettingsPatcher.get_settings_path(ver_dir))
-        if potato or custom_path or has_json:
+        if custom_path or has_json:
             if ver_dir:
-                ok2, msg2 = ClientSettingsPatcher.apply_settings(ver_dir, potato=potato, custom_json_path=custom_path)
+                ok2, msg2 = ClientSettingsPatcher.apply_settings(ver_dir, custom_json_path=custom_path)
                 msgs.append(msg2)
                 if not ok2:
                     all_ok = False
@@ -156,7 +153,7 @@ class FFlagsMixin:
         if not msgs:
             messagebox.showinfo(
                 "Nothing Enabled",
-                "Check at least one option (FPS Cap, Lowest Graphics, Potato FFlags, Mute Audio, or Custom JSON) first.",
+                "Check at least one option (FPS Cap, Lowest Graphics, Mute Audio, or Custom JSON) first.",
                 parent=self,
             )
             return
@@ -180,7 +177,6 @@ class FFlagsMixin:
         self.fps_enabled_var.set(False)
         self.low_gfx_var.set(False)
         self.mute_vol_var.set(False)
-        self.potato_fflags_var.set(False)
         self.custom_fflags_var.set("")
         self._set_status(" | ".join(msgs), log=True)
         self._rescan_roblox_version(silent=True)

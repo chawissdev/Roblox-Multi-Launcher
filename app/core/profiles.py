@@ -1,14 +1,14 @@
 """One-click performance profiles.
 
 A profile is just a bundle of values for settings the launcher already has
-(FPS cap, lowest graphics, potato FFlags, mute, auto-trim). Applying a profile
+(FPS cap, lowest graphics, mute, auto-trim). Applying a profile
 sets those toggles; changing any toggle by hand turns the profile into "Custom".
 """
 
 from dataclasses import dataclass, field
 
 # Settings keys a profile controls (same keys as in accounts.enc.json "settings").
-PROFILE_KEYS = ("fps_enabled", "fps_value", "low_gfx", "potato_fflags", "mute_volume", "auto_trim_10m")
+PROFILE_KEYS = ("fps_enabled", "fps_value", "low_gfx", "mute_volume", "auto_trim_10m")
 
 
 @dataclass(frozen=True)
@@ -28,7 +28,6 @@ PROFILES = {
             "fps_enabled": True,
             "fps_value": "30",
             "low_gfx": True,
-            "potato_fflags": True,
             "mute_volume": True,
             "auto_trim_10m": True,
         },
@@ -40,7 +39,6 @@ PROFILES = {
             "fps_enabled": True,
             "fps_value": "60",
             "low_gfx": True,
-            "potato_fflags": False,
             "mute_volume": False,
             "auto_trim_10m": True,
         },
@@ -52,7 +50,6 @@ PROFILES = {
             "fps_enabled": True,
             "fps_value": "240",
             "low_gfx": False,
-            "potato_fflags": False,
             "mute_volume": False,
             "auto_trim_10m": False,
         },

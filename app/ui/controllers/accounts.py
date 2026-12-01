@@ -39,7 +39,6 @@ class AccountsMixin:
             "low_gfx": bool(self.low_gfx_var.get()),
             "mute_volume": bool(self.mute_vol_var.get()),
             "custom_fflags": self.custom_fflags_var.get().strip(),
-            "potato_fflags": bool(self.potato_fflags_var.get()),
             "shuffle_server": bool(self.shuffle_server_var.get()),
             "prefer_smallest": bool(self.prefer_smallest_var.get()),
         }
@@ -69,7 +68,6 @@ class AccountsMixin:
             ("low_gfx", self.low_gfx_var, bool),
             ("mute_volume", self.mute_vol_var, bool),
             ("custom_fflags", self.custom_fflags_var, str),
-            ("potato_fflags", self.potato_fflags_var, bool),
             ("shuffle_server", self.shuffle_server_var, bool),
             ("prefer_smallest", self.prefer_smallest_var, bool),
         ]

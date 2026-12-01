@@ -112,7 +112,6 @@ class RobloxLauncherApp(
         self.low_gfx_var = tk.BooleanVar(value=False)
         self.mute_vol_var = tk.BooleanVar(value=False)
         self.custom_fflags_var = tk.StringVar(value="")
-        self.potato_fflags_var = tk.BooleanVar(value=False)
         self.profile_var = tk.StringVar(value="Profile: Custom")
         self.roblox_ver_var = tk.StringVar(value="Scanning Roblox settings...")
         self.status_773_var = tk.StringVar(value="")

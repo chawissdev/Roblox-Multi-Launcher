@@ -28,55 +28,44 @@ class ApplyClientSettingsTests(unittest.TestCase):
         with open(self.path, encoding="utf-8") as f:
             return json.load(f)
 
-    def test_potato_writes_only_allowlisted_flags(self):
-        ok, _ = P.apply_settings(self.ver, potato=True)
-        self.assertTrue(ok)
-        self.assertEqual(self._read(), P.POTATO_FFLAGS)
-
-    def test_potato_flags_are_all_on_roblox_allowlist(self):
-        self.assertTrue(set(P.POTATO_FFLAGS) <= P.ALLOWLISTED_FFLAGS)
-
-    def test_denied_fps_flag_is_never_written(self):
-        self._write_existing({"DFIntTaskSchedulerTargetFps": 240})
-        P.apply_settings(self.ver, potato=True)
-        self.assertNotIn("DFIntTaskSchedulerTargetFps", self._read())
-
-    def test_unrelated_existing_flags_are_preserved(self):
-        self._write_existing({"FFlagHandleAltEnterFullscreenManually": False})
-        P.apply_settings(self.ver, potato=True)
-        self.assertIs(self._read()["FFlagHandleAltEnterFullscreenManually"], False)
-
-    def test_turning_potato_off_removes_file_when_nothing_left(self):
-        P.apply_settings(self.ver, potato=True)
-        ok, _ = P.apply_settings(self.ver, potato=False)
+    def test_legacy_potato_and_denied_flags_are_cleaned_up(self):
+        self._write_existing(dict(P.LEGACY_POTATO_FFLAGS, DFIntTaskSchedulerTargetFps=240))
+        ok, _ = P.apply_settings(self.ver)
         self.assertTrue(ok)
         self.assertFalse(os.path.exists(self.path))
 
-    def test_custom_json_merges_with_potato_and_drops_denied(self):
+    def test_unrelated_existing_flags_are_preserved(self):
+        self._write_existing(dict(P.LEGACY_POTATO_FFLAGS, FFlagHandleAltEnterFullscreenManually=False))
+        P.apply_settings(self.ver)
+        self.assertEqual(self._read(), {"FFlagHandleAltEnterFullscreenManually": False})
+
+    def test_custom_json_is_written_without_denied_flags(self):
         custom = os.path.join(self.tmp.name, "custom.json")
         with open(custom, "w", encoding="utf-8") as f:
             json.dump({"FFlagDebugGraphicsPreferD3D11": True, "DFIntTaskSchedulerTargetFps": 999}, f)
-        ok, _ = P.apply_settings(self.ver, potato=True, custom_json_path=custom)
+        ok, _ = P.apply_settings(self.ver, custom_json_path=custom)
         self.assertTrue(ok)
-        data = self._read()
-        self.assertTrue(data["FFlagDebugGraphicsPreferD3D11"])
-        self.assertEqual(data["DFIntTextureQualityOverride"], 0)
-        self.assertNotIn("DFIntTaskSchedulerTargetFps", data)
+        self.assertEqual(self._read(), {"FFlagDebugGraphicsPreferD3D11": True})
 
     def test_corrupt_existing_json_is_backed_up_not_lost(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         with open(self.path, "w", encoding="utf-8") as f:
             f.write('{"FFlagMine": true,}')  # trailing comma = invalid JSON
-        ok, msg = P.apply_settings(self.ver, potato=True)
+        ok, msg = P.apply_settings(self.ver)
         self.assertTrue(ok)
         with open(self.path + ".invalid.bak", encoding="utf-8") as f:
             self.assertIn("FFlagMine", f.read())
         self.assertIn("backed up", msg)
-        self.assertEqual(self._read(), P.POTATO_FFLAGS)
 
     def test_no_temp_file_left_behind(self):
-        P.apply_settings(self.ver, potato=True)
+        self._write_existing({"FFlagHandleAltEnterFullscreenManually": False})
+        P.apply_settings(self.ver)
         self.assertEqual(os.listdir(os.path.dirname(self.path)), ["ClientAppSettings.json"])
+
+    def test_nothing_to_do_without_file(self):
+        ok, _ = P.apply_settings(self.ver)
+        self.assertTrue(ok)
+        self.assertFalse(os.path.exists(self.path))
 
     def test_missing_custom_json_fails(self):
         ok, msg = P.apply_settings(self.ver, custom_json_path=os.path.join(self.ver, "nope.json"))
@@ -84,7 +73,7 @@ class ApplyClientSettingsTests(unittest.TestCase):
         self.assertIn("not found", msg)
 
     def test_missing_version_dir_fails(self):
-        ok, _ = P.apply_settings(os.path.join(self.ver, "missing"), potato=True)
+        ok, _ = P.apply_settings(os.path.join(self.ver, "missing"))
         self.assertFalse(ok)
 
 

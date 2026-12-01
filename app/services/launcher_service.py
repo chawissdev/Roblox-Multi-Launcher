@@ -33,14 +33,14 @@ def prepare_launch_environment(app):
         app._append_log(msg)
         app.after(0, lambda: app._rescan_roblox_version(silent=True))
 
-    # Roblox wipes ClientSettings/ on every update, so re-apply FFlags before each launch.
-    # Also run when an old file exists, so unticked Potato flags and the denied FPS flag get removed.
-    potato = app.potato_fflags_var.get()
+    # Roblox wipes ClientSettings/ on every update, so re-apply custom FFlags before each launch.
+    # Also run when an old file exists, so flags older versions wrote (potato preset, denied
+    # FPS flag) get removed.
     custom_path = app.custom_fflags_var.get().strip()
     ver_dir = ClientSettingsPatcher.get_active_version_dir()
     has_json = bool(ver_dir) and os.path.isfile(ClientSettingsPatcher.get_settings_path(ver_dir))
-    if ver_dir and (potato or custom_path or has_json):
-        _, msg = ClientSettingsPatcher.apply_settings(ver_dir, potato=potato, custom_json_path=custom_path)
+    if ver_dir and (custom_path or has_json):
+        _, msg = ClientSettingsPatcher.apply_settings(ver_dir, custom_json_path=custom_path)
         app._append_log(msg)
 
 

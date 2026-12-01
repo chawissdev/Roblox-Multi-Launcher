@@ -35,12 +35,12 @@ def _atomic_write(path: str, text: str):
 
 class ClientSettingsPatcher:
     """
-    Pure-stdlib patcher for Roblox's ClientSettings/ClientAppSettings.json.
-    Supports FPS capping/unlocking (great for low-FPS farming or high-FPS play),
-    lightweight low-graphics FFlags preset, and custom JSON overrides.
+    Pure-stdlib patcher for Roblox settings: GlobalBasicSettings_13.xml (FPS cap, graphics
+    quality, volume, window) and an optional user-supplied ClientAppSettings.json.
     """
-    # Official Roblox ClientAppSettings.json Allowlisted Potato Mode FFlags
-    POTATO_FFLAGS = {
+    # Potato preset older versions of this app wrote into ClientAppSettings.json. No longer
+    # written (removed by user decision); kept only so existing files get cleaned up.
+    LEGACY_POTATO_FFLAGS = {
         "DFFlagTextureQualityOverrideEnabled": True,
         "DFIntTextureQualityOverride": 0,
         "DFFlagDebugPauseVoxelizer": True,
@@ -55,30 +55,6 @@ class ClientSettingsPatcher:
         "DFIntCSGLevelOfDetailSwitchingDistanceL23": 0,
         "DFIntCSGLevelOfDetailSwitchingDistanceL34": 0,
     }
-    LOW_GFX_FFLAGS = POTATO_FFLAGS
-
-    # Roblox Fast Flag allowlist (DevForum announcement, 2025-09-29). Flags not listed are
-    # ignored by the client, which logs "Denied local configuration for: <flag>".
-    ALLOWLISTED_FFLAGS = frozenset({
-        "DFIntCSGLevelOfDetailSwitchingDistance",
-        "DFIntCSGLevelOfDetailSwitchingDistanceL12",
-        "DFIntCSGLevelOfDetailSwitchingDistanceL23",
-        "DFIntCSGLevelOfDetailSwitchingDistanceL34",
-        "FFlagHandleAltEnterFullscreenManually",
-        "DFFlagTextureQualityOverrideEnabled",
-        "DFIntTextureQualityOverride",
-        "FIntDebugForceMSAASamples",
-        "DFFlagDisableDPIScale",
-        "FFlagDebugGraphicsPreferD3D11",
-        "FFlagDebugSkyGray",
-        "DFFlagDebugPauseVoxelizer",
-        "DFIntDebugFRMQualityLevelOverride",
-        "FIntFRMMaxGrassDistance",
-        "FIntFRMMinGrassDistance",
-        "FFlagDebugGraphicsPreferVulkan",
-        "FFlagDebugGraphicsPreferOpenGL",
-        "FIntGrassMovementReducedMotionFactor",
-    })
     # Flags we used to write that Roblox now denies; always stripped (FPS cap lives in the XML now).
     DENIED_FFLAGS = ("DFIntTaskSchedulerTargetFps",)
     # MasterVolume used when un-muting and no pre-mute backup value exists.
@@ -164,24 +140,26 @@ class ClientSettingsPatcher:
 
     @staticmethod
     @_locked
-    def apply_settings(version_dir: str, potato: bool = False, custom_json_path: str = ""):
+    def apply_settings(version_dir: str, custom_json_path: str = ""):
         """
-        Write ClientSettings/ClientAppSettings.json into `version_dir`.
-        - potato: merge the allowlisted POTATO_FFLAGS preset
-        - custom_json_path: start from the user's own JSON instead of the existing file
-        Denied flags (e.g. the old FPS FFlag) are always stripped. Roblox wipes this folder on
-        every update, so callers re-apply it before each launch.
+        Write or clean ClientSettings/ClientAppSettings.json in `version_dir`.
+        - custom_json_path: write the user's own JSON (minus denied flags)
+        - otherwise: keep the existing file's unrelated flags, strip flags this app used to
+          write (legacy potato preset, denied FPS flag) and delete the file if nothing is left.
+        Roblox wipes this folder on every update, so callers re-apply it before each launch.
         """
         if not version_dir or not os.path.isdir(version_dir):
             return False, "Roblox installation directory not found."
 
+        custom_json_path = (custom_json_path or "").strip()
         settings_dir = os.path.join(version_dir, "ClientSettings")
-        os.makedirs(settings_dir, exist_ok=True)
         target_path = os.path.join(settings_dir, "ClientAppSettings.json")
+        if not custom_json_path and not os.path.isfile(target_path):
+            return True, "No ClientAppSettings.json to update."
+        os.makedirs(settings_dir, exist_ok=True)
 
         data = {}
         note = ""
-        custom_json_path = (custom_json_path or "").strip()
         if custom_json_path:
             if not os.path.isfile(custom_json_path):
                 return False, f"Custom FFlags JSON not found: {custom_json_path}"
@@ -209,15 +187,12 @@ class ClientSettingsPatcher:
                         note = f" (invalid existing JSON backed up to {os.path.basename(bad_copy)})"
                     except OSError:
                         note = " (invalid existing JSON replaced)"
-            # Clear our managed keys before re-applying
-            for k in ClientSettingsPatcher.POTATO_FFLAGS:
+            # Remove flags this app used to manage
+            for k in ClientSettingsPatcher.LEGACY_POTATO_FFLAGS:
                 data.pop(k, None)
 
         for k in ClientSettingsPatcher.DENIED_FFLAGS:
             data.pop(k, None)
-
-        if potato:
-            data.update(ClientSettingsPatcher.POTATO_FFLAGS)
 
         if not data:
             # Nothing left to configure — clean up file if present
@@ -231,8 +206,6 @@ class ClientSettingsPatcher:
         try:
             _atomic_write(target_path, json.dumps(data, indent=2, sort_keys=True))
             parts = []
-            if potato:
-                parts.append("Potato-FFlags")
             if custom_json_path:
                 parts.append(f"Custom={os.path.basename(custom_json_path)}")
             summary = ", ".join(parts) if parts else f"{len(data)} flag(s)"
