@@ -125,6 +125,16 @@ class LaunchMixin:
         self.stop_flag = False
         self._set_launch_button_state(True)
 
+        # Immediately stamp _last_launch_ts on the main thread for every account about to launch
+        # so any in-flight Auto-Relaunch Watcher cycle immediately sees them in cooldown and
+        # never opens a duplicate second tab on top of the user's manual launch.
+        now_ts = time.time()
+        for idx in indices:
+            if 0 <= idx < len(self.accounts):
+                acc = self.accounts[idx]
+                acc["_last_launch_ts"] = now_ts
+                acc["_presence_miss_count"] = 0
+
         # Prepare mutexes, 773 lock, and settings on the main thread so the Multi-Roblox mutex
         # stays owned by the main thread and worker() never touches Tk variables.
         prepare_launch_environment(self, opts=opts)

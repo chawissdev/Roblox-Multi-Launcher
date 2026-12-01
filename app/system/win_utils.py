@@ -824,11 +824,14 @@ class WindowsUtils:
                 if tracker_id in self.get_process_cmdline(pid):
                     matched.add(pid)
 
-        # Layer 3: CrashHandler-mapped log file match (only by tracker_id or local user_id;
-        # never bare username, which can match other players in the same server).
-        if not matched and (tracker_id or user_id):
+        # Layer 3: CrashHandler-mapped log file match across any unmatched Roblox processes
+        # (only by tracker_id or local user_id; never bare username, which can match other players).
+        # Scanning remaining active PIDs even when Layer 1 matched ensures a newly launched
+        # healthy tab is still discovered if an older kicked tab is also open.
+        remaining_pids = active_pids - matched
+        if remaining_pids and (tracker_id or user_id):
             log_map = self._enum_crashhandler_log_map()
-            for pid in active_pids:
+            for pid in remaining_pids:
                 for log_path in log_map.get(pid, ()):
                     txt = self._read_log_snippet(log_path)
                     if self._log_matches_account(txt, tracker_id=tracker_id, user_id=user_id):

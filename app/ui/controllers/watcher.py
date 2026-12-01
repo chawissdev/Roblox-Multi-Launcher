@@ -106,6 +106,8 @@ class WatcherMixin:
                 relaunch_queue = []
 
                 for idx, acc in candidates:
+                    if self.is_launching:
+                        return
                     uname = acc.get("username", "Unknown")
                     uid = str(acc.get("user_id") or "")
                     pids = self.win_utils.find_roblox_pids_for_account(
@@ -124,19 +126,39 @@ class WatcherMixin:
 
                     reason = ""
                     if not pids:
+                        acc["_presence_miss_count"] = 0
                         reason = "Process closed / crashed"
                     else:
-                        acc["_status"] = "Running ✓"
+                        healthy_pids = list(pids)
+                        last_log_reason = ""
                         if "Log" in mode:
+                            healthy_pids = []
                             for pid in pids:
                                 disc, log_reason = self.win_utils.check_process_log_disconnected(pid)
                                 if disc:
-                                    reason = log_reason or "Disconnected in log"
-                                    break
-                        if not reason and "Presence" in mode and uid in presences:
-                            p = presences[uid]
-                            if p["type"] != 2 and (now - last_ts) > 75.0:
-                                reason = f"Presence={p['label']} (not In-Game)"
+                                    last_log_reason = log_reason or "Disconnected in log"
+                                else:
+                                    healthy_pids.append(pid)
+
+                        if not healthy_pids:
+                            reason = last_log_reason or "Disconnected in log"
+                        else:
+                            # At least one healthy client is running for this account; keep only
+                            # healthy PIDs tracked so a leftover kicked duplicate never triggers
+                            # a false relaunch cascade.
+                            acc["_pids"] = healthy_pids
+                            acc["_status"] = "Running ✓"
+                            if "Presence" in mode and uid in presences:
+                                p = presences[uid]
+                                if p["type"] == 2:
+                                    acc["_presence_miss_count"] = 0
+                                elif (now - last_ts) > max(cooldown, 75.0):
+                                    misses = int(acc.get("_presence_miss_count") or 0) + 1
+                                    acc["_presence_miss_count"] = misses
+                                    # Require 2 consecutive non-In-Game checks so a brief Presence
+                                    # blip (e.g. closing an old duplicate tab) never relaunches.
+                                    if misses >= 2:
+                                        reason = f"Presence={p['label']} (not In-Game)"
 
                     if reason:
                         acc["_status"] = "Disconnected"
@@ -152,18 +174,55 @@ class WatcherMixin:
                 if relaunch_queue and not self.is_launching:
                     delay = opts["delay"]
                     with self._launch_lock:
-                        prepare_launch_environment(self, opts=opts)
                         used_jobs = set()
+                        prepared = False
                         total_q = len(relaunch_queue)
-                        for pos, (_, acc, reason, pids) in enumerate(relaunch_queue, start=1):
-                            if not watcher_on and not manual:
+                        for pos, (_, acc, reason, _stale_pids) in enumerate(relaunch_queue, start=1):
+                            if self.is_launching or (not watcher_on and not manual):
                                 break
                             uname = acc.get("username", "Unknown")
+                            uid = str(acc.get("user_id") or "")
+
+                            # Re-verify live state inside _launch_lock: if the user manually
+                            # launched this account while Watcher was scanning or waiting, skip!
+                            check_now = time.time()
+                            cur_last_ts = float(acc.get("_last_launch_ts") or 0.0)
+                            if (check_now - cur_last_ts) < cooldown:
+                                self._append_log(f"[Auto-Relaunch] Skipped {uname}: recently launched.")
+                                continue
+
+                            fresh_pids = self.win_utils.find_roblox_pids_for_account(
+                                tracked_pids=acc.get("_pids") or [],
+                                tracker_id=acc.get("_tracker_id") or "",
+                                username=uname,
+                                user_id=uid,
+                            )
+                            if reason == "Process closed / crashed" and fresh_pids:
+                                acc["_pids"] = fresh_pids
+                                acc["_status"] = "Running ✓"
+                                self.after(0, self._refresh_table)
+                                self._append_log(f"[Auto-Relaunch] Skipped {uname}: client already running (PID: {', '.join(map(str, fresh_pids))}).")
+                                continue
+                            if "Log" in mode and fresh_pids and reason != "Process closed / crashed" and not reason.startswith("Presence="):
+                                still_healthy = [
+                                    p for p in fresh_pids if not self.win_utils.check_process_log_disconnected(p)[0]
+                                ]
+                                if still_healthy:
+                                    acc["_pids"] = still_healthy
+                                    acc["_status"] = "Running ✓"
+                                    self.after(0, self._refresh_table)
+                                    self._append_log(f"[Auto-Relaunch] Skipped {uname}: healthy client active.")
+                                    continue
+
+                            if not prepared:
+                                prepare_launch_environment(self, opts=opts)
+                                prepared = True
+
                             acc["_status"] = "Relaunching..."
                             self.after(0, self._refresh_table)
                             self._append_log(f"[Auto-Relaunch] {uname}: {reason} -> Relaunching...")
-                            if pids:
-                                self.win_utils.close_roblox_pids_graceful(pids, wait_sec=0.8)
+                            if fresh_pids:
+                                self.win_utils.close_roblox_pids_graceful(fresh_pids, wait_sec=0.8)
                                 acc["_pids"] = []
                             launch_elapsed = 0.0
                             try:

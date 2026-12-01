@@ -148,10 +148,11 @@ def launch_single_account(
     acc["_tracker_id"] = tracker_id
     acc["_last_launch_ts"] = time.time()
     acc["_was_launched"] = True
+    acc["_presence_miss_count"] = 0
 
     t_start = time.time()
     new_pids = set()
-    while time.time() - t_start < 3.0 and not app.stop_flag:
+    while time.time() - t_start < 5.0 and not app.stop_flag:
         time.sleep(0.25)
         diff = (set(app.win_utils._enum_roblox_pids()) - before_pids) - other_owned_pids
         if diff:
