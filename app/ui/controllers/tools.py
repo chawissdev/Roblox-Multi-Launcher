@@ -1,10 +1,12 @@
-"""Multi-Roblox toggle, toasts, hotkeys, auto-trim timer, window arrange and password."""
+"""Multi-Roblox toggle, toasts, hotkeys, 10-minute tasks timer, window arrange and password."""
 
 import threading
+import time
 import tkinter as tk
 from tkinter import messagebox, simpledialog
 
 from app.config import THEME
+from app.core.periodic import PERIODIC_INTERVAL_MS, periodic_enabled, periodic_result_message, periodic_status
 
 
 class WindowToolsMixin:
@@ -84,46 +86,55 @@ class WindowToolsMixin:
         if save:
             self._on_setting_changed()
 
-    def _toggle_auto_trim_10m(self, save: bool = True):
-        self._cancel_maintenance_timers()
-        if self.auto_trim_10m_var.get():
-            self._schedule_next_maintenance()
-            self._set_status("Auto Trim RAM enabled (every 10 minutes).", log=True)
+    # -----------------------------
+    # Every 10 minutes: Trim RAM and/or Anti-AFK (Watcher tab)
+    # -----------------------------
+    def _toggle_periodic_tasks(self, save: bool = True):
+        self._schedule_next_periodic()
+        trim, afk = self.auto_trim_10m_var.get(), self.anti_afk_10m_var.get()
+        if periodic_enabled(trim, afk):
+            self._set_status(f"Every 10 minutes: {periodic_status(trim, afk)} enabled.", log=True)
         else:
-            self._set_status("Auto Trim RAM (10m) disabled.", log=True)
+            self._set_status("Every 10 minutes tasks disabled.", log=True)
         if save:
             self._on_setting_changed()
 
-    def _cancel_maintenance_timers(self):
-        if self._maint_timer_id:
+    def _cancel_periodic_timer(self):
+        if self._periodic_timer_id:
             try:
-                self.after_cancel(self._maint_timer_id)
+                self.after_cancel(self._periodic_timer_id)
             except Exception:
                 pass
-            self._maint_timer_id = None
-        if self._maint_countdown_id:
-            try:
-                self.after_cancel(self._maint_countdown_id)
-            except Exception:
-                pass
-            self._maint_countdown_id = None
-        self._maint_countdown_val = 0
+            self._periodic_timer_id = None
+        self._periodic_next_ts = None
 
-    def _schedule_next_maintenance(self):
-        self._cancel_maintenance_timers()
-        if self.auto_trim_10m_var.get():
-            self._maint_timer_id = self.after(600_000, self._run_scheduled_trim_ram)
+    def _schedule_next_periodic(self):
+        """(Re)start the 10-minute countdown if any task is ticked and refresh the status label."""
+        self._cancel_periodic_timer()
+        trim, afk = self.auto_trim_10m_var.get(), self.anti_afk_10m_var.get()
+        if periodic_enabled(trim, afk):
+            self._periodic_next_ts = time.time() + PERIODIC_INTERVAL_MS / 1000
+            self._periodic_timer_id = self.after(PERIODIC_INTERVAL_MS, self._run_periodic_tasks)
+        self.periodic_status_var.set(periodic_status(trim, afk, self._periodic_next_ts))
 
-    def _run_scheduled_trim_ram(self):
-        self._maint_timer_id = None
-        if not self.auto_trim_10m_var.get():
+    def _run_periodic_now(self):
+        self._run_periodic_tasks(manual=True)
+
+    def _run_periodic_tasks(self, manual: bool = False):
+        if not manual:
+            self._periodic_timer_id = None
+        trim, afk = self.auto_trim_10m_var.get(), self.anti_afk_10m_var.get()
+        self._schedule_next_periodic()  # a manual run also restarts the countdown
+        if not periodic_enabled(trim, afk):
+            if manual:
+                self._set_status("Tick Trim RAM and/or Anti-AFK first.", log=False)
             return
-        self._schedule_next_maintenance()
 
         def worker():
-            n = self.win_utils.trim_ram_roblox()
-            if n > 0:
-                self._set_status(f"Auto Trim RAM (10m): trimmed RAM for {n} Roblox client(s).", log=True)
+            afk_windows = self.win_utils.anti_afk_roblox() if afk else None
+            trimmed = self.win_utils.trim_ram_roblox() if trim else None
+            if manual or afk_windows or trimmed:
+                self._set_status(periodic_result_message(trimmed, afk_windows), log=True)
 
         threading.Thread(target=worker, daemon=True).start()
 

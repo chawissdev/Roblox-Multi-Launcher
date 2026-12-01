@@ -26,6 +26,7 @@ class AccountsMixin:
             "fix_773": bool(self.fix_773_var.get()),
             "auto_close_dup": bool(self.auto_close_dup_var.get()),
             "auto_trim_10m": bool(self.auto_trim_10m_var.get()),
+            "anti_afk_10m": bool(self.anti_afk_10m_var.get()),
             "hotkeys": bool(self.hotkeys_var.get()),
             "auto_relaunch": bool(self.auto_relaunch_var.get()),
             "watcher_interval": self.watcher_interval_var.get().strip() or "30",
@@ -55,6 +56,7 @@ class AccountsMixin:
             ("fix_773", self.fix_773_var, bool),
             ("auto_close_dup", self.auto_close_dup_var, bool),
             ("auto_trim_10m", self.auto_trim_10m_var, bool),
+            ("anti_afk_10m", self.anti_afk_10m_var, bool),
             ("hotkeys", self.hotkeys_var, bool),
             ("auto_relaunch", self.auto_relaunch_var, bool),
             ("watcher_interval", self.watcher_interval_var, str),
@@ -74,8 +76,11 @@ class AccountsMixin:
         for key, var, cast in mapping:
             if key in s:
                 var.set(cast(s[key]))
+        # Legacy "auto_afk" meant the old combined Anti-AFK + trim cycle.
         if "auto_trim_10m" not in s and "auto_afk" in s:
             self.auto_trim_10m_var.set(bool(s["auto_afk"]))
+        if "anti_afk_10m" not in s and "auto_afk" in s:
+            self.anti_afk_10m_var.set(bool(s["auto_afk"]))
 
     def _on_setting_changed(self):
         self._update_header_pills()

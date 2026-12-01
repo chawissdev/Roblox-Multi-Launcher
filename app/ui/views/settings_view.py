@@ -1,11 +1,10 @@
 """Compact Settings & FFlags tab view."""
 
 import tkinter as tk
-from tkinter import ttk
 
 from app.config import THEME
 from app.core.profiles import PROFILE_ORDER, PROFILES
-from app.ui.scrolling import register_wheel_scroll
+from app.ui.scrolling import make_scroll_area
 from app.ui.theme import attach_tooltip, make_btn, make_check, make_entry, make_section
 
 PROFILE_TOOLTIPS = {
@@ -26,18 +25,7 @@ class SettingsView(tk.Frame):
 
     def _build_ui(self):
         # Scrollable container so compact/resized heights never clip settings
-        self.canvas = tk.Canvas(self, bg=THEME["bg"], highlightthickness=0, borderwidth=0)
-        scroll = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview, style="Minimal.Vertical.TScrollbar")
-        self.inner = tk.Frame(self.canvas, bg=THEME["bg"])
-        self._win = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
-
-        self.canvas.configure(yscrollcommand=scroll.set)
-        self.canvas.pack(side="left", fill="both", expand=True)
-        scroll.pack(side="right", fill="y")
-
-        self.inner.bind("<Configure>", lambda _e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
-        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self._win, width=e.width))
-        register_wheel_scroll(self.canvas, self.inner)
+        self.canvas, self.inner = make_scroll_area(self, THEME["bg"])
 
         # Section 0: One-click performance profiles
         p_sec = make_section(self.inner, "PERFORMANCE PROFILE")

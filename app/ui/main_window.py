@@ -68,9 +68,8 @@ class RobloxLauncherApp(
         self._presence_stale = False
         self._watcher_timer_id = None
         self._presence_timer_id = None
-        self._maint_timer_id = None
-        self._maint_countdown_id = None
-        self._maint_countdown_val = 0
+        self._periodic_timer_id = None
+        self._periodic_next_ts = None
         self._toast_win = None
         self._toast_after_id = None
         self._monitor_win = None
@@ -92,6 +91,8 @@ class RobloxLauncherApp(
         self.fix_773_var = tk.BooleanVar(value=True)
         self.auto_close_dup_var = tk.BooleanVar(value=True)
         self.auto_trim_10m_var = tk.BooleanVar(value=True)
+        self.anti_afk_10m_var = tk.BooleanVar(value=False)
+        self.periodic_status_var = tk.StringVar(value="Off")
         self.hotkeys_var = tk.BooleanVar(value=True)
 
         # Watcher settings
@@ -155,8 +156,7 @@ class RobloxLauncherApp(
 
         if self.hotkeys_var.get():
             self._toggle_hotkeys(save=False)
-        if self.auto_trim_10m_var.get():
-            self._toggle_auto_trim_10m(save=False)
+        self._schedule_next_periodic()
         if self.auto_relaunch_var.get():
             self._toggle_auto_relaunch(save=False)
         if self.auto_presence_var.get():
@@ -677,7 +677,7 @@ class RobloxLauncherApp(
 
     def _on_close(self):
         self._add_login_cancel.set()
-        self._cancel_maintenance_timers()
+        self._cancel_periodic_timer()
         self._cancel_watcher_timer()
         self._cancel_presence_timer()
         self._hide_toast()

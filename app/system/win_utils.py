@@ -204,6 +204,8 @@ class WindowsUtils:
         self.user32.IsWindowVisible.restype = wintypes.BOOL
         self.user32.IsIconic.argtypes = [wintypes.HWND]
         self.user32.IsIconic.restype = wintypes.BOOL
+        self.user32.IsWindow.argtypes = [wintypes.HWND]
+        self.user32.IsWindow.restype = wintypes.BOOL
         self.user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
         self.user32.GetWindowThreadProcessId.restype = wintypes.DWORD
         self.user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
@@ -594,17 +596,27 @@ class WindowsUtils:
         self.user32.PostMessageW(hwnd, self.WM_KEYUP, self.VK_ESCAPE, lparam_up)
 
     def maintenance_cycle_roblox(self, mode: str = "normal") -> int:
+        """Anti-AFK on every Roblox window followed by a RAM trim (kept for compatibility)."""
+        n = self.anti_afk_roblox(mode)
+        if n >= 0:
+            self.trim_ram_roblox()
+        return n
+
+    def anti_afk_roblox(self, mode: str = "normal") -> int:
         """
-        Anti-AFK & RAM Maintenance cycle across all Roblox windows (ported from Tab Manager):
-        - mode='fast' (F4): 2x Esc per window
+        Anti-AFK across all Roblox windows (ported from Tab Manager):
+        - mode='fast': 2x Esc per window
         - mode='normal' (10-min timer): 4x Esc per window
-        Restores minimized windows briefly, presses Esc to reset Roblox AFK timer,
-        re-minimizes windows that were minimized, and trims RAM on all Roblox processes.
+        Briefly restores minimized windows, presses Esc to reset Roblox's idle timer, re-minimizes
+        them, then gives focus back to the window that was active before.
+        Returns the number of windows handled, or -1 if a previous run is still busy.
         """
         if not self.is_windows:
             return 0
         if not self._maint_lock.acquire(blocking=False):
             return -1  # Already running
+        prev_fg = self.user32.GetForegroundWindow()
+        focused_any = False
         try:
             windows = self._enum_roblox_windows()
             if not windows:
@@ -619,6 +631,7 @@ class WindowsUtils:
                 if was_min:
                     self.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
                 self._focus_window(hwnd)
+                focused_any = True
                 time.sleep(pre_delay)
                 for _ in range(esc_count):
                     self._send_esc_input()
@@ -627,9 +640,14 @@ class WindowsUtils:
                 if was_min:
                     self.user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
 
-            self.trim_ram_roblox()
             return len(clients)
         finally:
+            # Hand focus back to whatever the user was doing (if it still exists).
+            if focused_any and prev_fg and self.user32.IsWindow(prev_fg):
+                try:
+                    self._focus_window(prev_fg)
+                except Exception:
+                    pass
             self._maint_lock.release()
 
     def get_process_cmdline(self, pid: int) -> str:

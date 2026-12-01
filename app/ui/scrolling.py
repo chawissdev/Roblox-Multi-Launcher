@@ -6,6 +6,7 @@ under the pointer, walks up to the registered canvas that contains it, and scrol
 """
 
 import tkinter as tk
+from tkinter import ttk
 
 # Widgets that scroll themselves (or change value) on the wheel: never hijack those.
 SELF_SCROLLING_CLASSES = frozenset({"Text", "Treeview", "Listbox", "TCombobox", "Spinbox", "TSpinbox"})
@@ -63,3 +64,18 @@ def register_wheel_scroll(canvas, content):
         canvas.bind_all("<MouseWheel>", _on_wheel, add="+")
         _INSTALLED.add(canvas.tk)
     canvas.bind("<Destroy>", lambda e: _REGISTRY.pop(canvas, None) if e.widget is canvas else None, add="+")
+
+
+def make_scroll_area(parent, bg: str):
+    """Vertical scroll area filling `parent`; returns (canvas, inner_frame) to pack content into."""
+    canvas = tk.Canvas(parent, bg=bg, highlightthickness=0, borderwidth=0)
+    scroll = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview, style="Minimal.Vertical.TScrollbar")
+    inner = tk.Frame(canvas, bg=bg)
+    win = canvas.create_window((0, 0), window=inner, anchor="nw")
+    canvas.configure(yscrollcommand=scroll.set)
+    canvas.pack(side="left", fill="both", expand=True)
+    scroll.pack(side="right", fill="y")
+    inner.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+    canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win, width=e.width))
+    register_wheel_scroll(canvas, inner)
+    return canvas, inner

@@ -87,7 +87,7 @@ class FFlagsMixin:
         variables = self._profile_vars()
         for name, value in profile.settings.items():
             variables[name].set(value)
-        self._toggle_auto_trim_10m(save=False)
+        self._schedule_next_periodic()
         self._apply_fflags_now(auto_graphics=profile.auto_graphics, restore_volume=not profile.settings["mute_volume"])
         self._show_toast(f"Profile: {profile.label}", duration_ms=1200)
 

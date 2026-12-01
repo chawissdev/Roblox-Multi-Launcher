@@ -4,7 +4,8 @@ import tkinter as tk
 from tkinter import ttk
 
 from app.config import THEME
-from app.ui.theme import make_btn, make_check, make_entry, make_section
+from app.ui.scrolling import make_scroll_area
+from app.ui.theme import attach_tooltip, make_btn, make_check, make_entry, make_section
 
 
 class WatcherView(tk.Frame):
@@ -16,8 +17,11 @@ class WatcherView(tk.Frame):
         self._build_ui()
 
     def _build_ui(self):
+        # Scrollable container so small window heights never clip the tab
+        self.canvas, body = make_scroll_area(self, THEME["bg"])
+
         # Section 1: Auto-Relaunch Watcher
-        w_sec = make_section(self, "AUTO-RELAUNCH WATCHER")
+        w_sec = make_section(body, "AUTO-RELAUNCH WATCHER")
 
         row_top = tk.Frame(w_sec, bg=THEME["card"])
         row_top.pack(fill="x", pady=(0, 6))
@@ -85,8 +89,27 @@ class WatcherView(tk.Frame):
             anchor="w",
         ).pack(side="left", fill="x", expand=True)
 
-        # Section 2: Window Manager & RAM Tools
-        t_sec = make_section(self, "WINDOW MANAGER & RAM")
+        # Section 2: Every 10 minutes (Trim RAM / Anti-AFK)
+        p_sec = make_section(body, "EVERY 10 MINUTES")
+        p_row = tk.Frame(p_sec, bg=THEME["card"])
+        p_row.pack(fill="x")
+        make_check(p_row, "Trim RAM", self.app.auto_trim_10m_var, cmd=self.app._toggle_periodic_tasks).pack(
+            side="left", padx=(0, 14)
+        )
+        afk_chk = make_check(p_row, "Anti-AFK", self.app.anti_afk_10m_var, cmd=self.app._toggle_periodic_tasks)
+        afk_chk.pack(side="left", padx=(0, 14))
+        attach_tooltip(
+            afk_chk,
+            "Presses Esc in each Roblox window so Roblox does not kick you for being idle (20 min). "
+            "Minimized windows are restored for a moment, then minimized again; focus returns to your window.",
+        )
+        make_btn(p_row, "\u25b6 Run Now", self.app._run_periodic_now, padx=9, pady=2).pack(side="right")
+        tk.Label(
+            p_row, textvariable=self.app.periodic_status_var, bg=THEME["card"], fg=THEME["fg_muted"], font=("Segoe UI", 8)
+        ).pack(side="right", padx=(0, 8))
+
+        # Section 3: Window Manager & RAM Tools
+        t_sec = make_section(body, "WINDOW MANAGER & RAM")
 
         grid = tk.Frame(t_sec, bg=THEME["card"])
         grid.pack(fill="x", pady=(0, 6))
@@ -119,9 +142,6 @@ class WatcherView(tk.Frame):
             side="left", padx=(0, 12)
         )
         make_check(opt1, "Auto-Trim on Launch", self.app.auto_trim_var, cmd=self.app._on_setting_changed, font_size=8).pack(
-            side="left", padx=(0, 12)
-        )
-        make_check(opt1, "Auto-Trim (10m)", self.app.auto_trim_10m_var, cmd=self.app._toggle_auto_trim_10m, font_size=8).pack(
             side="left"
         )
 
