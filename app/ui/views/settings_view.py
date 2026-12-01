@@ -8,8 +8,8 @@ from app.ui.scrolling import make_scroll_area
 from app.ui.theme import attach_tooltip, make_btn, make_check, make_entry, make_section
 
 PROFILE_TOOLTIPS = {
-    "eco": "30 FPS · lowest graphics · muted · auto-trim RAM",
-    "balanced": "60 FPS · lowest graphics · sound on · auto-trim RAM",
+    "eco": "30 FPS · lowest graphics · muted · auto-trim RAM (10m)",
+    "balanced": "60 FPS · lowest graphics · sound on · no auto-trim",
     "max": "240 FPS · automatic graphics · sound on · no auto-trim",
 }
 

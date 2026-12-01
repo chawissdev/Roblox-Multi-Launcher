@@ -40,7 +40,7 @@ PROFILES = {
             "fps_value": "60",
             "low_gfx": True,
             "mute_volume": False,
-            "auto_trim_10m": True,
+            "auto_trim_10m": False,
         },
     ),
     "max": Profile(

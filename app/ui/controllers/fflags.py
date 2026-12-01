@@ -135,11 +135,10 @@ class FFlagsMixin:
             if not ok:
                 all_ok = False
 
-        # ClientAppSettings.json: custom JSON, or clean up flags older versions wrote.
+        # ClientAppSettings.json: custom JSON on active version, or clean up legacy flags across all versions.
         custom_path = self.custom_fflags_var.get().strip()
-        ver_dir = ClientSettingsPatcher.get_active_version_dir()
-        has_json = bool(ver_dir) and os.path.isfile(ClientSettingsPatcher.get_settings_path(ver_dir))
-        if custom_path or has_json:
+        if custom_path:
+            ver_dir = ClientSettingsPatcher.get_active_version_dir()
             if ver_dir:
                 ok2, msg2 = ClientSettingsPatcher.apply_settings(ver_dir, custom_json_path=custom_path)
                 msgs.append(msg2)
@@ -148,6 +147,13 @@ class FFlagsMixin:
             else:
                 msgs.append("Roblox version folder not found for FFlags.")
                 all_ok = False
+        else:
+            for ver_dir in ClientSettingsPatcher.find_roblox_version_dirs():
+                if os.path.isfile(ClientSettingsPatcher.get_settings_path(ver_dir)):
+                    ok2, msg2 = ClientSettingsPatcher.apply_settings(ver_dir, custom_json_path="")
+                    msgs.append(msg2)
+                    if not ok2:
+                        all_ok = False
 
         if not msgs:
             messagebox.showinfo(
@@ -168,8 +174,7 @@ class FFlagsMixin:
         msgs = []
         _, msg_xml = ClientSettingsPatcher.reset_global_settings()
         msgs.append(msg_xml)
-        ver_dir = ClientSettingsPatcher.get_active_version_dir()
-        if ver_dir:
+        for ver_dir in ClientSettingsPatcher.find_roblox_version_dirs():
             _, msg_json = ClientSettingsPatcher.reset_settings(ver_dir)
             if "Removed" in msg_json:
                 msgs.append(msg_json)

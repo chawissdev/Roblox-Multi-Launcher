@@ -83,14 +83,14 @@ class RobloxLauncherApp(
         self._active_tab = "accounts"
 
         # Core settings variables (keys match accounts.enc.json 100%)
-        self.delay_var = tk.StringVar(value="2")
+        self.delay_var = tk.StringVar(value="5")
         self.hide_user_var = tk.BooleanVar(value=False)
         self.auto_min_var = tk.BooleanVar(value=True)
-        self.auto_trim_var = tk.BooleanVar(value=True)
+        self.auto_trim_var = tk.BooleanVar(value=False)
         self.multi_var = tk.BooleanVar(value=True)
         self.fix_773_var = tk.BooleanVar(value=True)
         self.auto_close_dup_var = tk.BooleanVar(value=True)
-        self.auto_trim_10m_var = tk.BooleanVar(value=True)
+        self.auto_trim_10m_var = tk.BooleanVar(value=False)
         self.anti_afk_10m_var = tk.BooleanVar(value=False)
         self.periodic_status_var = tk.StringVar(value="Off")
         self.protection_var = tk.StringVar(value="")

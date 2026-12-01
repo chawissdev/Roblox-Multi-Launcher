@@ -179,21 +179,21 @@ class LaunchMixin:
                             time.sleep(1)
                         if self.auto_min_var.get():
                             self.win_utils.minimize_all_roblox()
-                        if self.auto_trim_var.get():
-                            self.win_utils.trim_ram_roblox()
 
-                if (self.auto_min_var.get() or self.auto_trim_var.get()) and not self.stop_flag:
-                    # Pass 1 (5s) + Pass 2 (10s) so slower-loading Roblox windows still get minimized/trimmed
-                    for _ in range(2):
-                        for _ in range(5):
-                            if self.stop_flag:
-                                break
-                            time.sleep(1)
+                # Post-launch passes: minimize at 5s + 10s so slower-loading windows still get
+                # minimized, and only trim RAM once at 15s (after clients finish initializing
+                # DirectX/assets) so EmptyWorkingSet doesn't trigger page-fault freezes on boot.
+                do_min = bool(self.auto_min_var.get())
+                do_trim = bool(self.auto_trim_var.get())
+                if (do_min or do_trim) and not self.stop_flag:
+                    total_post_secs = 15 if do_trim else 10
+                    for elapsed_sec in range(1, total_post_secs + 1):
                         if self.stop_flag:
                             break
-                        if self.auto_min_var.get():
+                        time.sleep(1)
+                        if do_min and elapsed_sec in (5, 10):
                             self.win_utils.minimize_all_roblox()
-                        if self.auto_trim_var.get():
+                        if do_trim and elapsed_sec == 15:
                             self.win_utils.trim_ram_roblox()
 
                 self.is_launching = False

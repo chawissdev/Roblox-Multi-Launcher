@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from app.core.fflags import ClientSettingsPatcher as P
 
@@ -129,6 +130,63 @@ class AutoGraphicsTests(unittest.TestCase):
     def test_low_gfx_wins_over_auto_graphics(self):
         P.apply_global_settings(low_gfx=True, auto_graphics=True, xml_path=self.xml)
         self.assertEqual(P.read_global_settings_summary(self.xml)["SavedQualityLevel"], "1")
+
+    def test_low_gfx_sets_non_maximized_800x600_window(self):
+        ok, _ = P.apply_global_settings(low_gfx=True, xml_path=self.xml)
+        self.assertTrue(ok)
+        summary = P.read_global_settings_summary(self.xml)
+        self.assertEqual(summary["StartScreenSize"], "800x600")
+        with open(self.xml, encoding="utf-8") as f:
+            xml_txt = f.read()
+        self.assertIn('<bool name="StartMaximized">false</bool>', xml_txt)
+        self.assertIn('<bool name="Fullscreen">false</bool>', xml_txt)
+
+    def test_apply_global_settings_skips_write_when_unchanged(self):
+        ok1, _ = P.apply_global_settings(fps_enabled=True, fps_value=30, low_gfx=True, mute_volume=True, xml_path=self.xml)
+        self.assertTrue(ok1)
+        with mock.patch("app.core.fflags._atomic_write") as write_mock:
+            ok2, msg2 = P.apply_global_settings(fps_enabled=True, fps_value=30, low_gfx=True, mute_volume=True, xml_path=self.xml)
+        self.assertTrue(ok2)
+        self.assertIn("already up to date", msg2)
+        write_mock.assert_not_called()
+
+
+class VersionDetectionTests(unittest.TestCase):
+    def test_registry_version_outranks_newer_mtime_folder(self):
+        with tempfile.TemporaryDirectory() as root:
+            ver_root = os.path.join(root, "Roblox", "Versions")
+            active_dir = os.path.join(ver_root, "version-active")
+            newer_dir = os.path.join(ver_root, "version-newer")
+            os.makedirs(active_dir)
+            os.makedirs(newer_dir)
+            active_exe = os.path.join(active_dir, "RobloxPlayerBeta.exe")
+            newer_exe = os.path.join(newer_dir, "RobloxPlayerBeta.exe")
+            open(active_exe, "wb").close()
+            open(newer_exe, "wb").close()
+            os.utime(active_exe, (1000, 1000))
+            os.utime(newer_exe, (999999999, 999999999))
+
+            class _FakeKey:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+            fake_winreg = mock.Mock()
+            fake_winreg.HKEY_CLASSES_ROOT = 0
+            fake_winreg.OpenKey.return_value = _FakeKey()
+            fake_winreg.QueryValueEx.return_value = (f'"{active_exe}" %1', 1)
+
+            with (
+                mock.patch("app.core.fflags.sys.platform", "win32"),
+                mock.patch("app.core.fflags.winreg", fake_winreg, create=True),
+                mock.patch.dict(os.environ, {"LOCALAPPDATA": root, "PROGRAMFILES": "", "PROGRAMFILES(X86)": ""}),
+            ):
+                dirs = P.find_roblox_version_dirs()
+
+            self.assertEqual(dirs, [os.path.normpath(active_dir), os.path.normpath(newer_dir)])
+            self.assertEqual(dirs[0], os.path.normpath(active_dir))
 
 
 if __name__ == "__main__":

@@ -34,14 +34,19 @@ def prepare_launch_environment(app):
         app.after(0, lambda: app._rescan_roblox_version(silent=True))
 
     # Roblox wipes ClientSettings/ on every update, so re-apply custom FFlags before each launch.
-    # Also run when an old file exists, so flags older versions wrote (potato preset, denied
-    # FPS flag) get removed.
+    # When no custom JSON is configured, clean up legacy/denied flags across every installed
+    # Roblox version directory so stale files can never linger in the active version.
     custom_path = app.custom_fflags_var.get().strip()
-    ver_dir = ClientSettingsPatcher.get_active_version_dir()
-    has_json = bool(ver_dir) and os.path.isfile(ClientSettingsPatcher.get_settings_path(ver_dir))
-    if ver_dir and (custom_path or has_json):
-        _, msg = ClientSettingsPatcher.apply_settings(ver_dir, custom_json_path=custom_path)
-        app._append_log(msg)
+    if custom_path:
+        ver_dir = ClientSettingsPatcher.get_active_version_dir()
+        if ver_dir:
+            _, msg = ClientSettingsPatcher.apply_settings(ver_dir, custom_json_path=custom_path)
+            app._append_log(msg)
+    else:
+        for ver_dir in ClientSettingsPatcher.find_roblox_version_dirs():
+            if os.path.isfile(ClientSettingsPatcher.get_settings_path(ver_dir)):
+                _, msg = ClientSettingsPatcher.apply_settings(ver_dir, custom_json_path="")
+                app._append_log(msg)
 
 
 def launch_single_account(
@@ -106,6 +111,11 @@ def launch_single_account(
             app._append_log(f"{log_prefix}Shuffle lookup skipped for {uname}: {e}")
 
     before_pids = set(app.win_utils._enum_roblox_pids())
+    other_owned_pids = set()
+    for other in getattr(app, "accounts", ()):
+        if other is not acc:
+            other_owned_pids.update(other.get("_pids") or [])
+
     details, tracker_id = RobloxAPI.launch_account(
         acc["cookie"], target=target, job_id=job_id, follow_user_id=follow_user_id
     )
@@ -117,9 +127,14 @@ def launch_single_account(
     new_pids = set()
     while time.time() - t_start < 3.0 and not app.stop_flag:
         time.sleep(0.25)
-        diff = set(app.win_utils._enum_roblox_pids()) - before_pids
+        diff = (set(app.win_utils._enum_roblox_pids()) - before_pids) - other_owned_pids
         if diff:
-            new_pids = diff
+            # Prefer PIDs whose command line explicitly matches this launch's browserTrackerId
+            # so a delayed child process from a previous account is never claimed here.
+            tracker_hits = {
+                pid for pid in diff if tracker_id and tracker_id in app.win_utils.get_process_cmdline(pid)
+            }
+            new_pids = tracker_hits or diff
             break
     elapsed = time.time() - t_start
     acc["_pids"] = sorted(new_pids)

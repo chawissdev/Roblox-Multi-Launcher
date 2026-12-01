@@ -179,17 +179,16 @@ class WatcherMixin:
                                 time.sleep(remaining_wait)
                                 if self.auto_min_var.get():
                                     self.win_utils.minimize_all_roblox()
-                                if self.auto_trim_var.get():
-                                    self.win_utils.trim_ram_roblox()
 
                         if relaunched > 0 and (self.auto_min_var.get() or self.auto_trim_var.get()):
                             do_min = bool(self.auto_min_var.get())
                             do_trim = bool(self.auto_trim_var.get())
-                            for wait_sec in (5, 5):
-                                time.sleep(wait_sec)
-                                if do_min:
+                            total_post_secs = 15 if do_trim else 10
+                            for elapsed_sec in range(1, total_post_secs + 1):
+                                time.sleep(1)
+                                if do_min and elapsed_sec in (5, 10):
                                     self.win_utils.minimize_all_roblox()
-                                if do_trim:
+                                if do_trim and elapsed_sec == 15:
                                     self.win_utils.trim_ram_roblox()
                             actions = []
                             if do_min:

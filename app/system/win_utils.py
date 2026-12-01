@@ -284,8 +284,17 @@ class WindowsUtils:
             return ""
         return ctypes.wstring_at(us.Buffer, us.Length // 2)
 
-    def _enum_roblox_process_map(self) -> dict:
-        """Return {pid: parent_pid} for all running RobloxPlayerBeta.exe processes."""
+    def _is_tray_process(self, pid: int) -> bool:
+        """Return True if `pid` is Roblox's background system-tray helper (`--launch-to-tray`)."""
+        cmd = self.get_process_cmdline(pid)
+        return "--launch-to-tray" in cmd.lower() if cmd else False
+
+    def _enum_roblox_process_map(self, include_tray: bool = False) -> dict:
+        """
+        Return {pid: parent_pid} for running RobloxPlayerBeta.exe processes.
+        By default excludes Roblox's background `--launch-to-tray` helper so it is never
+        mistaken for a game client, tracked as an account PID, or RAM-trimmed.
+        """
         if not self.is_windows:
             return {}
         snap = self.kernel32.CreateToolhelp32Snapshot(self.TH32CS_SNAPPROCESS, 0)
@@ -302,11 +311,13 @@ class WindowsUtils:
                 ok = self.kernel32.Process32NextW(snap, ctypes.byref(entry))
         finally:
             self.kernel32.CloseHandle(snap)
+        if not include_tray and proc_map:
+            proc_map = {pid: ppid for pid, ppid in proc_map.items() if not self._is_tray_process(pid)}
         return proc_map
 
-    def _enum_roblox_pids(self) -> list:
-        """Return all PIDs of running RobloxPlayerBeta.exe processes."""
-        return list(self._enum_roblox_process_map().keys())
+    def _enum_roblox_pids(self, include_tray: bool = False) -> list:
+        """Return PIDs of running RobloxPlayerBeta.exe game processes."""
+        return list(self._enum_roblox_process_map(include_tray=include_tray).keys())
 
     def close_roblox_singleton_handles(self) -> int:
         """Close ROBLOX_singletonEvent / ROBLOX_singletonMutex handles inside running Roblox processes."""
@@ -316,7 +327,8 @@ class WindowsUtils:
         cur_proc = self.kernel32.GetCurrentProcess()
         closed_total = 0
 
-        for pid in self._enum_roblox_pids():
+        # Include background `--launch-to-tray` processes because they can hold ROBLOX_singletonEvent.
+        for pid in self._enum_roblox_pids(include_tray=True):
             h_proc = self.kernel32.OpenProcess(
                 self.PROCESS_QUERY_INFORMATION | self.PROCESS_DUP_HANDLE, False, pid
             )
@@ -633,10 +645,11 @@ class WindowsUtils:
                 self._focus_window(hwnd)
                 focused_any = True
                 time.sleep(pre_delay)
+                # Send an even number of Esc presses (2 or 4) so the Roblox menu opens and
+                # closes cleanly instead of being left open on an odd count.
                 for _ in range(esc_count):
                     self._send_esc_input()
                     time.sleep(esc_delay)
-                self._post_esc_message(hwnd)
                 if was_min:
                     self.user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
 
@@ -678,64 +691,82 @@ class WindowsUtils:
         finally:
             self.kernel32.CloseHandle(h_proc)
 
-    def get_process_open_log_files(self, pid: int) -> list:
-        """Safely list open .log disk files held by a process (never blocks on pipes)."""
-        if not self.is_windows:
-            return []
-        h_proc = self.kernel32.OpenProcess(
-            self.PROCESS_QUERY_INFORMATION | self.PROCESS_DUP_HANDLE, False, pid
-        )
-        if not h_proc:
-            return []
+    @staticmethod
+    def _parse_crashhandler_cmdline(cmdline: str):
+        """
+        Extract (roblox_pid, [log_paths]) from a RobloxCrashHandler.exe command line.
+        Roblox spawns a Crashpad handler per client with `--annotation=PID=<pid>` and
+        `--attachment=<name>=<path_to_log>`, letting us map PID -> log file without ever
+        opening RobloxPlayerBeta.exe with PROCESS_DUP_HANDLE.
+        """
+        if not cmdline:
+            return None, []
+        pid_m = re.search(r"--annotation=PID=(\d+)\b", cmdline, re.IGNORECASE)
+        if not pid_m:
+            return None, []
+        roblox_pid = int(pid_m.group(1))
         paths = []
+        for m in re.finditer(r'--attachment=[^=\s]+=(?:"([^"]+\.log)"|([^\s"]+\.log))', cmdline, re.IGNORECASE):
+            fp = (m.group(1) or m.group(2) or "").strip()
+            if fp and fp not in paths:
+                paths.append(fp)
+        return roblox_pid, paths
+
+    def _enum_crashhandler_log_map(self) -> dict:
+        """Return {roblox_pid: [log_path, ...]} by inspecting running RobloxCrashHandler.exe command lines."""
+        if not self.is_windows:
+            return {}
+        snap = self.kernel32.CreateToolhelp32Snapshot(self.TH32CS_SNAPPROCESS, 0)
+        if not snap or snap == self.INVALID_HANDLE_VALUE:
+            return {}
+        ch_pids = []
         try:
-            buf_size = 65536
-            buf = None
-            for _ in range(8):
-                tmp = ctypes.create_string_buffer(buf_size)
-                ret_len = wintypes.ULONG(0)
-                status = self.ntdll.NtQueryInformationProcess(
-                    h_proc, self.ProcessHandleInformation, tmp, buf_size, ctypes.byref(ret_len)
-                )
-                if status == 0:
-                    buf = tmp
-                    break
-                if status == self.STATUS_INFO_LENGTH_MISMATCH:
-                    buf_size = max(buf_size * 2, ret_len.value + 4096)
-                else:
-                    break
-            if buf is None:
-                return []
-
-            count = ctypes.c_size_t.from_buffer(buf, 0).value
-            base_addr = ctypes.addressof(buf) + ctypes.sizeof(ctypes.c_size_t) * 2
-            entry_size = ctypes.sizeof(_PROCESS_HANDLE_TABLE_ENTRY_INFO)
-            cur_proc = self.kernel32.GetCurrentProcess()
-            path_buf = ctypes.create_unicode_buffer(1024)
-
-            for i in range(count):
-                entry = _PROCESS_HANDLE_TABLE_ENTRY_INFO.from_address(base_addr + i * entry_size)
-                if not entry.HandleValue:
-                    continue
-                dup = wintypes.HANDLE()
-                if not self.kernel32.DuplicateHandle(
-                    h_proc, entry.HandleValue, cur_proc, ctypes.byref(dup), 0, False, self.DUPLICATE_SAME_ACCESS
-                ):
-                    continue
-                try:
-                    if self.kernel32.GetFileType(dup) == self.FILE_TYPE_DISK:
-                        n = self.kernel32.GetFinalPathNameByHandleW(dup, path_buf, 1024, 0)
-                        if 0 < n < 1024:
-                            fp = path_buf.value
-                            if fp.startswith("\\\\?\\"):
-                                fp = fp[4:]
-                            if fp.lower().endswith(".log"):
-                                paths.append(fp)
-                finally:
-                    self.kernel32.CloseHandle(dup)
+            entry = _PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+            ok = self.kernel32.Process32FirstW(snap, ctypes.byref(entry))
+            while ok:
+                if entry.szExeFile.lower() == "robloxcrashhandler.exe":
+                    ch_pids.append(entry.th32ProcessID)
+                ok = self.kernel32.Process32NextW(snap, ctypes.byref(entry))
         finally:
-            self.kernel32.CloseHandle(h_proc)
-        return paths
+            self.kernel32.CloseHandle(snap)
+
+        log_map = {}
+        for ch_pid in ch_pids:
+            cmd = self.get_process_cmdline(ch_pid)
+            rbx_pid, paths = self._parse_crashhandler_cmdline(cmd)
+            if rbx_pid and paths:
+                existing = [p for p in paths if os.path.isfile(p)]
+                if existing:
+                    log_map.setdefault(rbx_pid, []).extend(existing)
+        return log_map
+
+    def get_process_open_log_files(self, pid: int) -> list:
+        """Return active Roblox .log file(s) for `pid` via its RobloxCrashHandler.exe (no handle duplication)."""
+        if not self.is_windows or not pid:
+            return []
+        return self._enum_crashhandler_log_map().get(int(pid), [])
+
+    @staticmethod
+    def _log_matches_account(text: str, tracker_id: str = "", user_id: str = "") -> bool:
+        """
+        Check whether a Roblox client log belongs to a specific account using only
+        client-specific identifiers (`browserTrackerId` / `rbxuid` / local `userid`),
+        never bare usernames (other players' usernames appear in the same server's logs).
+        """
+        if not text:
+            return False
+        if tracker_id and tracker_id in text:
+            return True
+        if user_id:
+            uid_esc = re.escape(str(user_id).strip())
+            if uid_esc and re.search(
+                rf'(?:\brbxuid={uid_esc}\b|"?userid"?\s*[:=]\s*["\']?{uid_esc}\b)',
+                text,
+                re.IGNORECASE,
+            ):
+                return True
+        return False
 
     def _read_log_snippet(self, path: str, max_bytes: int = 262144) -> str:
         try:
@@ -760,7 +791,7 @@ class WindowsUtils:
         Robustly find active RobloxPlayerBeta.exe PIDs for a specific account using 3 layers:
         1) Tracked PIDs + child processes spawned by them (parent_pid in tracked_pids)
         2) Command line containing `browserTrackerId`
-        3) Open Roblox `.log` file held by each running process containing `tracker_id`, `user_id`, or `username`
+        3) Roblox `.log` file mapped via RobloxCrashHandler.exe containing `tracker_id` or local `user_id`
         """
         if not self.is_windows:
             return []
@@ -793,30 +824,14 @@ class WindowsUtils:
                 if tracker_id in self.get_process_cmdline(pid):
                     matched.add(pid)
 
-        # Layer 3: Open log file content match (works even across launcher restarts or Delay=0!)
-        if not matched and (tracker_id or user_id or (username and username.lower() != "unknown")):
-            uid_pattern = (
-                re.compile(rf'(?:"?userid"?\s*[:=]\s*["\']?{re.escape(str(user_id))}\b)', re.IGNORECASE)
-                if user_id
-                else None
-            )
-            uname_pattern = (
-                re.compile(rf'(?<![A-Za-z0-9_]){re.escape(username)}(?![A-Za-z0-9_])', re.IGNORECASE)
-                if (username and username.lower() != "unknown")
-                else None
-            )
+        # Layer 3: CrashHandler-mapped log file match (only by tracker_id or local user_id;
+        # never bare username, which can match other players in the same server).
+        if not matched and (tracker_id or user_id):
+            log_map = self._enum_crashhandler_log_map()
             for pid in active_pids:
-                for log_path in self.get_process_open_log_files(pid):
+                for log_path in log_map.get(pid, ()):
                     txt = self._read_log_snippet(log_path)
-                    if not txt:
-                        continue
-                    if tracker_id and tracker_id in txt:
-                        matched.add(pid)
-                        break
-                    if uid_pattern and uid_pattern.search(txt):
-                        matched.add(pid)
-                        break
-                    if uname_pattern and uname_pattern.search(txt):
+                    if self._log_matches_account(txt, tracker_id=tracker_id, user_id=user_id):
                         matched.add(pid)
                         break
 

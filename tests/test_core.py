@@ -66,6 +66,64 @@ class DisconnectDetectionTests(unittest.TestCase):
         self.assertEqual(self.detect(log), (False, ""))
 
 
+class CrashHandlerAndLogMatchTests(unittest.TestCase):
+    def test_parse_crashhandler_cmdline(self):
+        cmd = (
+            r'C:\Users\HP\AppData\Local\Roblox\Versions\version-abc\RobloxCrashHandler.exe '
+            r'--attachment=attachment_foo=C:\Users\HP\AppData\Local\Roblox\logs\0.748_Player_19351_last.log '
+            r'--annotation=PID=4652 --annotation=PlatformId=2'
+        )
+        pid, paths = WindowsUtils._parse_crashhandler_cmdline(cmd)
+        self.assertEqual(pid, 4652)
+        self.assertEqual(paths, [r"C:\Users\HP\AppData\Local\Roblox\logs\0.748_Player_19351_last.log"])
+
+    def test_parse_crashhandler_cmdline_quoted_path(self):
+        cmd = r'RobloxCrashHandler.exe --attachment=att="C:\My Folder\Player_last.log" --annotation=PID=1234'
+        pid, paths = WindowsUtils._parse_crashhandler_cmdline(cmd)
+        self.assertEqual(pid, 1234)
+        self.assertEqual(paths, [r"C:\My Folder\Player_last.log"])
+
+    def test_log_matches_account_only_on_tracker_or_local_uid(self):
+        log = (
+            "LogWin32BTId set RBXEventTrackerV2 as CreateDate=12/01/2026&rbxuid=111222333&browserid=99988877766\n"
+            "Asset load failed in Players.OtherAltName.PlayerGui.Main\n"
+        )
+        self.assertTrue(WindowsUtils._log_matches_account(log, tracker_id="99988877766"))
+        self.assertTrue(WindowsUtils._log_matches_account(log, user_id="111222333"))
+        # Another account in the same server must NEVER match just because its name appeared in the log
+        self.assertFalse(WindowsUtils._log_matches_account(log, tracker_id="12345678901", user_id="444555666"))
+        self.assertFalse(WindowsUtils._log_matches_account(log, tracker_id="", user_id="444555666"))
+
+    def test_anti_afk_sends_even_esc_count(self):
+        w = WindowsUtils()
+        w.is_windows = True
+        sent = []
+        w.user32 = type(
+            "FakeUser32",
+            (),
+            {
+                "GetForegroundWindow": staticmethod(lambda: 0),
+                "IsIconic": staticmethod(lambda _h: False),
+                "ShowWindow": staticmethod(lambda _h, _c: True),
+                "IsWindow": staticmethod(lambda _h: False),
+            },
+        )()
+        w._enum_roblox_windows = lambda: [(101, 5000)]
+        w._focus_window = lambda _h: None
+        w._send_esc_input = lambda: sent.append("esc")
+
+        orig_sleep = __import__("time").sleep
+        __import__("time").sleep = lambda _s: None
+        try:
+            self.assertEqual(w.anti_afk_roblox("normal"), 1)
+            self.assertEqual(len(sent), 4)
+            sent.clear()
+            self.assertEqual(w.anti_afk_roblox("fast"), 1)
+            self.assertEqual(len(sent), 2)
+        finally:
+            __import__("time").sleep = orig_sleep
+
+
 class CryptoAndStorageTests(unittest.TestCase):
     def test_roundtrip(self):
         data = {"accounts": [{"username": "demo", "cookie": "FAKE"}], "settings": {"delay": "2"}}

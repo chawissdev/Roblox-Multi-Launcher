@@ -251,14 +251,14 @@ class MonitorWindow(tk.Toplevel):
                 for idx, acc in enumerate(accounts_snapshot):
                     uname = f"Account #{idx + 1}" if hide_names else acc.get("username", "Unknown")
                     tracked = [p for p in (acc.get("_pids") or []) if p in all_rbx_pids]
-                    if not tracked and all_rbx_pids:
+                    if not tracked and (all_rbx_pids - matched_pids):
                         tracked = self.app.win_utils.find_roblox_pids_for_account(
                             tracked_pids=[],
                             tracker_id=acc.get("_tracker_id") or "",
                             username=acc.get("username", ""),
                             user_id=str(acc.get("user_id") or ""),
                         )
-                        tracked = [p for p in tracked if p in all_rbx_pids]
+                        tracked = [p for p in tracked if p in all_rbx_pids and p not in matched_pids]
                     if tracked:
                         acc["_pids"] = tracked
                         matched_pids.update(tracked)

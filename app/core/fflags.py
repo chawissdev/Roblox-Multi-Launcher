@@ -62,11 +62,15 @@ class ClientSettingsPatcher:
 
     @staticmethod
     def find_roblox_version_dirs() -> list:
-        """Find installed Roblox version directories containing RobloxPlayerBeta.exe (newest first)."""
+        """
+        Find installed Roblox version directories containing RobloxPlayerBeta.exe.
+        Windows Registry active client path(s) always rank first (most authoritative),
+        followed by other Versions/version-* folders sorted newest-first by mtime.
+        """
         candidates = []
         seen = set()
 
-        def add_dir(d: str):
+        def add_dir(d: str, from_registry: bool = False):
             if not d:
                 return
             norm = os.path.normpath(d)
@@ -78,18 +82,18 @@ class ClientSettingsPatcher:
                     mtime = os.path.getmtime(exe)
                 except OSError:
                     mtime = 0.0
-                candidates.append((mtime, norm))
+                candidates.append((1 if from_registry else 0, mtime, norm))
 
         # 1) Windows Registry (most authoritative active Roblox client path)
         if sys.platform == "win32":
-            for reg_path in (r"roblox-player\DefaultIcon", r"roblox\DefaultIcon", r"roblox-player\shell\open\command"):
+            for reg_path in (r"roblox-player\shell\open\command", r"roblox-player\DefaultIcon", r"roblox\DefaultIcon"):
                 try:
                     with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, reg_path) as k:
                         val, _ = winreg.QueryValueEx(k, "")
                         if val:
                             m = re.search(r'([A-Za-z]:\\[^"\r\n,]+?RobloxPlayer(?:Beta|Launcher)\.exe)', str(val), re.IGNORECASE)
                             if m:
-                                add_dir(os.path.dirname(m.group(1)))
+                                add_dir(os.path.dirname(m.group(1)), from_registry=True)
                 except OSError:
                     pass
 
@@ -108,12 +112,12 @@ class ClientSettingsPatcher:
             try:
                 for entry in os.listdir(root):
                     if entry.lower().startswith("version-"):
-                        add_dir(os.path.join(root, entry))
+                        add_dir(os.path.join(root, entry), from_registry=False)
             except OSError:
                 pass
 
-        candidates.sort(key=lambda item: item[0], reverse=True)
-        return [d for _, d in candidates]
+        candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        return [d for _, _, d in candidates]
 
     @staticmethod
     def get_active_version_dir():
@@ -325,6 +329,7 @@ class ClientSettingsPatcher:
         except Exception as e:
             return False, f"Failed reading GlobalBasicSettings_13.xml: {e}"
 
+        original_xml = xml_text
         bak_path = path + ".bak"
         had_backup = os.path.isfile(bak_path)  # a backup made in this call holds no pre-mute value
         if not had_backup:
@@ -344,6 +349,9 @@ class ClientSettingsPatcher:
             xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "int", "GraphicsQualityLevel", "1")
             xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "bool", "ReducedMotion", "true")
             xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "bool", "Fullscreen", "false")
+            xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "bool", "StartMaximized", "false")
+            if not tiny_window:
+                xml_text = ClientSettingsPatcher._set_xml_vector2(xml_text, "StartScreenSize", 800, 600)
             parts.append("Graphics=Min(1/10)")
         elif auto_graphics:
             xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "token", "SavedQualityLevel", "0")
@@ -381,6 +389,9 @@ class ClientSettingsPatcher:
 
         if not parts:
             return True, "No GlobalBasicSettings changes needed."
+
+        if xml_text == original_xml:
+            return True, f"GlobalBasicSettings_13.xml already up to date ({', '.join(parts)})"
 
         try:
             _atomic_write(path, xml_text)
