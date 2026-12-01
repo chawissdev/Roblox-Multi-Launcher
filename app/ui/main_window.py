@@ -37,6 +37,7 @@ from app.ui.views.accounts_view import AccountsView
 from app.ui.views.servers_view import ServersView
 from app.ui.views.settings_view import SettingsView
 from app.ui.views.watcher_view import WatcherView
+from app.ui.visibility import is_hidden
 
 
 class RobloxLauncherApp(tk.Tk):
@@ -57,6 +58,7 @@ class RobloxLauncherApp(tk.Tk):
         self._launch_lock = threading.Lock()
         self._watcher_busy = False
         self._presence_busy = False
+        self._presence_stale = False
         self._watcher_timer_id = None
         self._presence_timer_id = None
         self._maint_timer_id = None
@@ -158,6 +160,13 @@ class RobloxLauncherApp(tk.Tk):
 
         self.after(600, lambda: self._refresh_statuses(silent=True))
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.bind("<Map>", self._on_main_map, add="+")
+
+    def _on_main_map(self, event):
+        """Launcher shown again: catch up on a presence refresh skipped while it was hidden."""
+        if event.widget is self and self._presence_stale:
+            self._presence_stale = False
+            self.after(300, lambda: self._refresh_statuses(silent=True))
 
     # -----------------------------
     # Window Focus & Visibility
@@ -1387,6 +1396,11 @@ class RobloxLauncherApp(tk.Tk):
     def _refresh_statuses(self, silent: bool = False):
         if self.auto_presence_var.get():
             self._schedule_next_presence_refresh()
+        if silent and is_hidden(self):
+            # Launcher minimized: skip the presence API call; refresh once it is shown again.
+            # (The Watcher does its own presence checks, so auto-rejoin is unaffected.)
+            self._presence_stale = True
+            return
         if self._presence_busy:
             return
         self._presence_busy = True

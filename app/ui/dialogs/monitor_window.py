@@ -9,6 +9,7 @@ from app.config import THEME
 from app.system.monitor import SystemMonitor
 from app.system.win_utils import apply_dark_titlebar
 from app.ui.theme import attach_tooltip, make_btn
+from app.ui.visibility import is_hidden
 
 
 class MonitorWindow(tk.Toplevel):
@@ -31,6 +32,7 @@ class MonitorWindow(tk.Toplevel):
         self._temp_busy = False
         self._last_temp_query_ts = 0.0
         self._pinned = False
+        self._paused = False  # True while minimized/hidden: polling skipped to save CPU
 
         self.title("Resource Monitor")
         self.geometry("410x300")
@@ -59,6 +61,7 @@ class MonitorWindow(tk.Toplevel):
 
         self._build_ui()
         self.protocol("WM_DELETE_WINDOW", self.close)
+        self.bind("<Map>", self._on_map, add="+")
 
         # Prime baseline CPU deltas immediately, then start 2s refresh loop
         self.monitor.get_system_cpu_percent()
@@ -204,10 +207,23 @@ class MonitorWindow(tk.Toplevel):
                 pass
         self._timer_id = self.after(self.POLL_MS, self._poll_once)
 
+    def _on_map(self, event):
+        """Window shown again: resume polling immediately instead of waiting a full tick."""
+        if event.widget is self and self._paused and not self._closed:
+            self._paused = False
+            self.monitor.reset_deltas()
+            self.monitor.get_system_cpu_percent()  # re-prime CPU baseline after the pause
+            self._schedule_next()
+
     def _poll_once(self):
         if self._closed:
             return
         self._timer_id = None
+        if is_hidden(self):
+            # Minimized: skip all Win32/process queries; the cheap Tk timer keeps checking.
+            self._paused = True
+            self._schedule_next()
+            return
         if self._poll_busy:
             self._schedule_next()
             return
