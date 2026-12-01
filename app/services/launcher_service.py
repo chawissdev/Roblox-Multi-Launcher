@@ -32,20 +32,13 @@ def prepare_launch_environment(app):
         app._append_log(msg)
         app.after(0, lambda: app._rescan_roblox_version(silent=True))
 
-    if app.custom_fflags_var.get().strip():
+    # Roblox wipes ClientSettings/ on every update, so re-apply FFlags before each launch.
+    potato = app.potato_fflags_var.get()
+    custom_path = app.custom_fflags_var.get().strip()
+    if potato or custom_path:
         ver_dir = ClientSettingsPatcher.get_active_version_dir()
         if ver_dir:
-            try:
-                fps_val = int(app.fps_value_var.get().strip() or "60")
-            except ValueError:
-                fps_val = 60
-            _, msg = ClientSettingsPatcher.apply_settings(
-                ver_dir,
-                fps_enabled=app.fps_enabled_var.get(),
-                fps_value=fps_val,
-                low_gfx=False,
-                custom_json_path=app.custom_fflags_var.get().strip(),
-            )
+            _, msg = ClientSettingsPatcher.apply_settings(ver_dir, potato=potato, custom_json_path=custom_path)
             app._append_log(msg)
 
 

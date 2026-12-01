@@ -34,6 +34,33 @@ class ClientSettingsPatcher:
     }
     LOW_GFX_FFLAGS = POTATO_FFLAGS
 
+    # Roblox Fast Flag allowlist (DevForum announcement, 2025-09-29). Flags not listed are
+    # ignored by the client, which logs "Denied local configuration for: <flag>".
+    ALLOWLISTED_FFLAGS = frozenset({
+        "DFIntCSGLevelOfDetailSwitchingDistance",
+        "DFIntCSGLevelOfDetailSwitchingDistanceL12",
+        "DFIntCSGLevelOfDetailSwitchingDistanceL23",
+        "DFIntCSGLevelOfDetailSwitchingDistanceL34",
+        "FFlagHandleAltEnterFullscreenManually",
+        "DFFlagTextureQualityOverrideEnabled",
+        "DFIntTextureQualityOverride",
+        "FIntDebugForceMSAASamples",
+        "DFFlagDisableDPIScale",
+        "FFlagDebugGraphicsPreferD3D11",
+        "FFlagDebugSkyGray",
+        "DFFlagDebugPauseVoxelizer",
+        "DFIntDebugFRMQualityLevelOverride",
+        "FIntFRMMaxGrassDistance",
+        "FIntFRMMinGrassDistance",
+        "FFlagDebugGraphicsPreferVulkan",
+        "FFlagDebugGraphicsPreferOpenGL",
+        "FIntGrassMovementReducedMotionFactor",
+    })
+    # Flags we used to write that Roblox now denies; always stripped (FPS cap lives in the XML now).
+    DENIED_FFLAGS = ("DFIntTaskSchedulerTargetFps",)
+    # MasterVolume used when un-muting and no pre-mute backup value exists.
+    DEFAULT_VOLUME = "0.5"
+
     @staticmethod
     def find_roblox_version_dirs() -> list:
         """Find installed Roblox version directories containing RobloxPlayerBeta.exe (newest first)."""
@@ -113,14 +140,14 @@ class ClientSettingsPatcher:
             return {}
 
     @staticmethod
-    def apply_settings(
-        version_dir: str,
-        fps_enabled: bool = False,
-        fps_value: int = 60,
-        low_gfx: bool = False,
-        custom_json_path: str = "",
-    ):
-        """Write ClientSettings/ClientAppSettings.json into `version_dir`."""
+    def apply_settings(version_dir: str, potato: bool = False, custom_json_path: str = ""):
+        """
+        Write ClientSettings/ClientAppSettings.json into `version_dir`.
+        - potato: merge the allowlisted POTATO_FFLAGS preset
+        - custom_json_path: start from the user's own JSON instead of the existing file
+        Denied flags (e.g. the old FPS FFlag) are always stripped. Roblox wipes this folder on
+        every update, so callers re-apply it before each launch.
+        """
         if not version_dir or not os.path.isdir(version_dir):
             return False, "Roblox installation directory not found."
 
@@ -146,17 +173,14 @@ class ClientSettingsPatcher:
             existing = ClientSettingsPatcher.read_settings(version_dir)
             data.update(existing)
             # Clear our managed keys before re-applying
-            for k in ClientSettingsPatcher.LOW_GFX_FFLAGS:
+            for k in ClientSettingsPatcher.POTATO_FFLAGS:
                 data.pop(k, None)
-            if not fps_enabled:
-                data.pop("DFIntTaskSchedulerTargetFps", None)
 
-        if low_gfx:
-            data.update(ClientSettingsPatcher.LOW_GFX_FFLAGS)
+        for k in ClientSettingsPatcher.DENIED_FFLAGS:
+            data.pop(k, None)
 
-        if fps_enabled:
-            safe_fps = max(1, min(9999, int(fps_value)))
-            data["DFIntTaskSchedulerTargetFps"] = safe_fps
+        if potato:
+            data.update(ClientSettingsPatcher.POTATO_FFLAGS)
 
         if not data:
             # Nothing left to configure — clean up file if present
@@ -171,9 +195,7 @@ class ClientSettingsPatcher:
             with open(target_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, sort_keys=True)
             parts = []
-            if fps_enabled:
-                parts.append(f"FPS={data['DFIntTaskSchedulerTargetFps']}")
-            if low_gfx:
+            if potato:
                 parts.append("Potato-FFlags")
             if custom_json_path:
                 parts.append(f"Custom={os.path.basename(custom_json_path)}")
@@ -228,6 +250,16 @@ class ClientSettingsPatcher:
         return xml_text
 
     @staticmethod
+    def _read_xml_float(xml_text: str, prop_name: str):
+        m = re.search(rf'<float\s+name="{re.escape(prop_name)}"\s*>([^<]*)</float>', xml_text)
+        if not m:
+            return None
+        try:
+            return float(m.group(1).strip())
+        except ValueError:
+            return None
+
+    @staticmethod
     def read_global_settings_summary(xml_path: str = None) -> dict:
         """Read current FramerateCap, SavedQualityLevel, GraphicsQualityLevel, MasterVolume & StartScreenSize."""
         path = xml_path or ClientSettingsPatcher.get_global_settings_path()
@@ -256,6 +288,8 @@ class ClientSettingsPatcher:
         mute_volume: bool = False,
         tiny_window: bool = False,
         xml_path: str = None,
+        auto_graphics: bool = False,
+        restore_volume: bool = False,
     ):
         """
         Patch Roblox's native GlobalBasicSettings_13.xml directly:
@@ -263,13 +297,16 @@ class ClientSettingsPatcher:
         - SavedQualityLevel=1, GraphicsQualityLevel=1, ReducedMotion=true, Fullscreen=false (Low Graphics)
         - MasterVolume=0 (Mute audio for AFK farming)
         - StartScreenSize=320x240, Fullscreen=false, StartMaximized=false (Tiny Window mode)
+        - auto_graphics: SavedQualityLevel=0 (Automatic), ReducedMotion=false; ignored if low_gfx
+        - restore_volume: if muted, bring MasterVolume back (backup value, else DEFAULT_VOLUME);
+          ignored if mute_volume
         Saves a one-time `.bak` copy before first edit so Reset to Default can restore original settings.
         """
         path = xml_path or ClientSettingsPatcher.get_global_settings_path()
         if not path or not os.path.isfile(path):
             return False, "GlobalBasicSettings_13.xml not found (launch Roblox once first)."
 
-        if not (fps_enabled or low_gfx or mute_volume or tiny_window):
+        if not (fps_enabled or low_gfx or mute_volume or tiny_window or auto_graphics or restore_volume):
             return True, "No GlobalBasicSettings changes enabled."
 
         try:
@@ -297,10 +334,27 @@ class ClientSettingsPatcher:
             xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "bool", "ReducedMotion", "true")
             xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "bool", "Fullscreen", "false")
             parts.append("Graphics=Min(1/10)")
+        elif auto_graphics:
+            xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "token", "SavedQualityLevel", "0")
+            xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "bool", "ReducedMotion", "false")
+            parts.append("Graphics=Auto")
 
         if mute_volume:
             xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "float", "MasterVolume", "0")
             parts.append("Volume=Muted")
+        elif restore_volume:
+            current = ClientSettingsPatcher._read_xml_float(xml_text, "MasterVolume")
+            if current is None or current <= 0:
+                vol = ClientSettingsPatcher.DEFAULT_VOLUME
+                try:
+                    with open(bak_path, "r", encoding="utf-8") as f:
+                        backup = ClientSettingsPatcher._read_xml_float(f.read(), "MasterVolume")
+                    if backup and backup > 0:
+                        vol = f"{backup:g}"
+                except OSError:
+                    pass
+                xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "float", "MasterVolume", vol)
+                parts.append(f"Volume={vol}")
 
         if tiny_window:
             xml_text = ClientSettingsPatcher._set_xml_vector2(xml_text, "StartScreenSize", 320, 240)

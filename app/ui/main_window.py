@@ -19,6 +19,7 @@ from app.config import (
 )
 from app.core.cdp_login import BrowserLoginHelper
 from app.core.fflags import ClientSettingsPatcher
+from app.core.profiles import PROFILES, detect_profile
 from app.core.roblox_api import RobloxAPI
 from app.core.storage import AccountStorage
 from app.services.launcher_service import (
@@ -102,6 +103,8 @@ class RobloxLauncherApp(tk.Tk):
         self.low_gfx_var = tk.BooleanVar(value=False)
         self.mute_vol_var = tk.BooleanVar(value=False)
         self.custom_fflags_var = tk.StringVar(value="")
+        self.potato_fflags_var = tk.BooleanVar(value=False)
+        self.profile_var = tk.StringVar(value="Profile: Custom")
         self.roblox_ver_var = tk.StringVar(value="Scanning Roblox settings...")
         self.status_773_var = tk.StringVar(value="")
 
@@ -151,6 +154,7 @@ class RobloxLauncherApp(tk.Tk):
         if self.auto_presence_var.get():
             self._schedule_next_presence_refresh()
         self._update_header_pills()
+        self._update_profile_indicator()
 
         self.after(600, lambda: self._refresh_statuses(silent=True))
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -683,6 +687,7 @@ class RobloxLauncherApp(tk.Tk):
             "low_gfx": bool(self.low_gfx_var.get()),
             "mute_volume": bool(self.mute_vol_var.get()),
             "custom_fflags": self.custom_fflags_var.get().strip(),
+            "potato_fflags": bool(self.potato_fflags_var.get()),
             "shuffle_server": bool(self.shuffle_server_var.get()),
             "prefer_smallest": bool(self.prefer_smallest_var.get()),
         }
@@ -712,6 +717,7 @@ class RobloxLauncherApp(tk.Tk):
             ("low_gfx", self.low_gfx_var, bool),
             ("mute_volume", self.mute_vol_var, bool),
             ("custom_fflags", self.custom_fflags_var, str),
+            ("potato_fflags", self.potato_fflags_var, bool),
             ("shuffle_server", self.shuffle_server_var, bool),
             ("prefer_smallest", self.prefer_smallest_var, bool),
         ]
@@ -723,6 +729,7 @@ class RobloxLauncherApp(tk.Tk):
 
     def _on_setting_changed(self):
         self._update_header_pills()
+        self._update_profile_indicator()
         if self._settings_loaded and self.master_password is not None:
             try:
                 self._save_accounts()
@@ -1735,6 +1742,33 @@ class RobloxLauncherApp(tk.Tk):
     def _on_fflags_toggle(self):
         self._on_setting_changed()
 
+    def _profile_vars(self) -> dict:
+        return {
+            "fps_enabled": self.fps_enabled_var,
+            "fps_value": self.fps_value_var,
+            "low_gfx": self.low_gfx_var,
+            "potato_fflags": self.potato_fflags_var,
+            "mute_volume": self.mute_vol_var,
+            "auto_trim_10m": self.auto_trim_10m_var,
+        }
+
+    def _apply_profile(self, key: str):
+        """Set every toggle a profile controls, then apply it to Roblox right away."""
+        profile = PROFILES[key]
+        variables = self._profile_vars()
+        for name, value in profile.settings.items():
+            variables[name].set(value)
+        self._toggle_auto_trim_10m(save=False)
+        self._apply_fflags_now(auto_graphics=profile.auto_graphics, restore_volume=not profile.settings["mute_volume"])
+        self._show_toast(f"Profile: {profile.label}", duration_ms=1200)
+
+    def _update_profile_indicator(self):
+        key = detect_profile(self._collect_settings())
+        self.profile_var.set(f"Profile: {PROFILES[key].label}" if key else "Profile: Custom")
+        view = getattr(self, "settings_view", None)
+        if view is not None:
+            view.highlight_profile(key)
+
     def _browse_custom_fflags(self):
         path = filedialog.askopenfilename(
             title="Select Custom ClientAppSettings.json",
@@ -1750,7 +1784,7 @@ class RobloxLauncherApp(tk.Tk):
         self.custom_fflags_var.set("")
         self._on_setting_changed()
 
-    def _apply_fflags_now(self):
+    def _apply_fflags_now(self, auto_graphics: bool = False, restore_volume: bool = False):
         try:
             fps_val = int(self.fps_value_var.get().strip() or "60")
         except ValueError:
@@ -1760,39 +1794,39 @@ class RobloxLauncherApp(tk.Tk):
         msgs = []
         all_ok = True
 
-        if self.fps_enabled_var.get() or self.low_gfx_var.get() or self.mute_vol_var.get():
+        if self.fps_enabled_var.get() or self.low_gfx_var.get() or self.mute_vol_var.get() or auto_graphics or restore_volume:
             ok, msg = ClientSettingsPatcher.apply_global_settings(
                 fps_enabled=self.fps_enabled_var.get(),
                 fps_value=fps_val,
                 low_gfx=self.low_gfx_var.get(),
                 mute_volume=self.mute_vol_var.get(),
+                auto_graphics=auto_graphics,
+                restore_volume=restore_volume,
             )
             msgs.append(msg)
             if not ok:
                 all_ok = False
 
+        # ClientAppSettings.json: potato preset and/or custom JSON. Also runs when both are off
+        # but a file exists, so unticking Potato FFlags removes them again.
+        potato = self.potato_fflags_var.get()
         custom_path = self.custom_fflags_var.get().strip()
-        if custom_path:
-            ver_dir = ClientSettingsPatcher.get_active_version_dir()
+        ver_dir = ClientSettingsPatcher.get_active_version_dir()
+        has_json = bool(ver_dir) and os.path.isfile(ClientSettingsPatcher.get_settings_path(ver_dir))
+        if potato or custom_path or has_json:
             if ver_dir:
-                ok2, msg2 = ClientSettingsPatcher.apply_settings(
-                    ver_dir,
-                    fps_enabled=self.fps_enabled_var.get(),
-                    fps_value=fps_val,
-                    low_gfx=False,
-                    custom_json_path=custom_path,
-                )
+                ok2, msg2 = ClientSettingsPatcher.apply_settings(ver_dir, potato=potato, custom_json_path=custom_path)
                 msgs.append(msg2)
                 if not ok2:
                     all_ok = False
             else:
-                msgs.append("Roblox version folder not found for Custom JSON.")
+                msgs.append("Roblox version folder not found for FFlags.")
                 all_ok = False
 
         if not msgs:
             messagebox.showinfo(
                 "Nothing Enabled",
-                "Check at least one option (FPS Cap, Lowest Graphics, Mute Audio, or Custom JSON) first.",
+                "Check at least one option (FPS Cap, Lowest Graphics, Potato FFlags, Mute Audio, or Custom JSON) first.",
                 parent=self,
             )
             return
@@ -1816,6 +1850,7 @@ class RobloxLauncherApp(tk.Tk):
         self.fps_enabled_var.set(False)
         self.low_gfx_var.set(False)
         self.mute_vol_var.set(False)
+        self.potato_fflags_var.set(False)
         self.custom_fflags_var.set("")
         self._set_status(" | ".join(msgs), log=True)
         self._rescan_roblox_version(silent=True)
