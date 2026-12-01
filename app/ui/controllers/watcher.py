@@ -4,7 +4,12 @@ import threading
 import time
 
 from app.core.roblox_api import RobloxAPI
-from app.services.launcher_service import apply_presence_to_account, launch_single_account, prepare_launch_environment
+from app.services.launcher_service import (
+    apply_presence_to_account,
+    launch_single_account,
+    prepare_launch_environment,
+    snapshot_launch_options,
+)
 
 
 class WatcherMixin:
@@ -67,6 +72,8 @@ class WatcherMixin:
             cooldown = max(30.0, float(self.relaunch_cooldown_var.get() or "90"))
         except ValueError:
             cooldown = 90.0
+        opts = snapshot_launch_options(self)
+        watcher_on = bool(self.auto_relaunch_var.get())
 
         def worker():
             try:
@@ -143,16 +150,13 @@ class WatcherMixin:
 
                 relaunched = 0
                 if relaunch_queue and not self.is_launching:
-                    try:
-                        delay = max(1.0, float(self.delay_var.get() or "2"))
-                    except ValueError:
-                        delay = 2.0
+                    delay = opts["delay"]
                     with self._launch_lock:
-                        prepare_launch_environment(self)
+                        prepare_launch_environment(self, opts=opts)
                         used_jobs = set()
                         total_q = len(relaunch_queue)
                         for pos, (_, acc, reason, pids) in enumerate(relaunch_queue, start=1):
-                            if not self.auto_relaunch_var.get() and not manual:
+                            if not watcher_on and not manual:
                                 break
                             uname = acc.get("username", "Unknown")
                             acc["_status"] = "Relaunching..."
@@ -164,7 +168,7 @@ class WatcherMixin:
                             launch_elapsed = 0.0
                             try:
                                 ok, launch_elapsed, details = launch_single_account(
-                                    self, acc, used_shuffle_jobs=used_jobs, log_prefix="[Auto-Relaunch] "
+                                    self, acc, used_shuffle_jobs=used_jobs, log_prefix="[Auto-Relaunch] ", opts=opts
                                 )
                                 if ok:
                                     relaunched += 1
@@ -177,12 +181,12 @@ class WatcherMixin:
                             if pos < total_q:
                                 remaining_wait = max(1, int(round(delay - launch_elapsed)))
                                 time.sleep(remaining_wait)
-                                if self.auto_min_var.get():
+                                if opts["auto_min"]:
                                     self.win_utils.minimize_all_roblox()
 
-                        if relaunched > 0 and (self.auto_min_var.get() or self.auto_trim_var.get()):
-                            do_min = bool(self.auto_min_var.get())
-                            do_trim = bool(self.auto_trim_var.get())
+                        if relaunched > 0 and (opts["auto_min"] or opts["auto_trim"]):
+                            do_min = opts["auto_min"]
+                            do_trim = opts["auto_trim"]
                             total_post_secs = 15 if do_trim else 10
                             for elapsed_sec in range(1, total_post_secs + 1):
                                 time.sleep(1)

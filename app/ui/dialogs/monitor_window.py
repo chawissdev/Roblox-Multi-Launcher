@@ -19,7 +19,7 @@ class MonitorWindow(tk.Toplevel):
     """
 
     POLL_MS = 2000
-    TEMP_POLL_SEC = 6.0
+    TEMP_POLL_SEC = 20.0
 
     def __init__(self, app, on_close=None):
         super().__init__(app)
@@ -230,8 +230,10 @@ class MonitorWindow(tk.Toplevel):
         self._poll_busy = True
 
         # Refresh temperature periodically only when a valid sensor provider is active
+        # and not in the middle of launching clients (spawning PowerShell competes for CPU/commit).
         if (
-            self.monitor._temp_provider not in (None, "unavailable")
+            not self.app.is_launching
+            and self.monitor._temp_provider not in (None, "unavailable")
             and (time.monotonic() - self._last_temp_query_ts) >= self.TEMP_POLL_SEC
         ):
             self._trigger_temp_query(force_retry=False)

@@ -7,28 +7,52 @@ from app.core.fflags import ClientSettingsPatcher
 from app.core.roblox_api import RobloxAPI
 
 
-def prepare_launch_environment(app):
+def snapshot_launch_options(app) -> dict:
+    """Read launch-related Tk variables on the main thread into a thread-safe plain dict."""
+    try:
+        fps_val = int(app.fps_value_var.get().strip() or "60")
+    except ValueError:
+        fps_val = 60
+    try:
+        delay_val = max(1.0, float(app.delay_var.get() or "5"))
+    except ValueError:
+        delay_val = 5.0
+    return {
+        "multi_roblox": bool(app.multi_var.get()),
+        "fix_773": bool(app.fix_773_var.get()),
+        "fps_enabled": bool(app.fps_enabled_var.get()),
+        "fps_value": fps_val,
+        "low_gfx": bool(app.low_gfx_var.get()),
+        "mute_volume": bool(app.mute_vol_var.get()),
+        "custom_fflags": app.custom_fflags_var.get().strip(),
+        "auto_close_dup": bool(app.auto_close_dup_var.get()),
+        "shuffle_server": bool(app.shuffle_server_var.get()),
+        "prefer_smallest": bool(app.prefer_smallest_var.get()),
+        "auto_min": bool(app.auto_min_var.get()),
+        "auto_trim": bool(app.auto_trim_var.get()),
+        "delay": delay_val,
+    }
+
+
+def prepare_launch_environment(app, opts: dict = None):
     """Ensure Multi-Roblox mutex, Error 773 lock, and FFlags/FPS settings are applied before launch."""
-    if app.multi_var.get():
+    cfg = opts if opts is not None else snapshot_launch_options(app)
+    if cfg["multi_roblox"]:
         ok, msg = app.win_utils.enable_multi_roblox()
         if not ok:
             app._append_log(f"WARNING: {msg}")
-    if app.fix_773_var.get() and not app.win_utils.is_773_fix_active():
+    if cfg["fix_773"] and not app.win_utils.is_773_fix_active():
         ok, msg = app.win_utils.enable_773_fix()
         app._append_log(msg)
         app.after(0, app._update_773_status_label)
         app.after(0, app._update_header_pills)
 
-    if app.fps_enabled_var.get() or app.low_gfx_var.get() or app.mute_vol_var.get():
-        try:
-            fps_val = int(app.fps_value_var.get().strip() or "60")
-        except ValueError:
-            fps_val = 60
+    if cfg["fps_enabled"] or cfg["low_gfx"] or cfg["mute_volume"]:
         _, msg = ClientSettingsPatcher.apply_global_settings(
-            fps_enabled=app.fps_enabled_var.get(),
-            fps_value=fps_val,
-            low_gfx=app.low_gfx_var.get(),
-            mute_volume=app.mute_vol_var.get(),
+            fps_enabled=cfg["fps_enabled"],
+            fps_value=cfg["fps_value"],
+            low_gfx=cfg["low_gfx"],
+            mute_volume=cfg["mute_volume"],
         )
         app._append_log(msg)
         app.after(0, lambda: app._rescan_roblox_version(silent=True))
@@ -36,7 +60,7 @@ def prepare_launch_environment(app):
     # Roblox wipes ClientSettings/ on every update, so re-apply custom FFlags before each launch.
     # When no custom JSON is configured, clean up legacy/denied flags across every installed
     # Roblox version directory so stale files can never linger in the active version.
-    custom_path = app.custom_fflags_var.get().strip()
+    custom_path = cfg["custom_fflags"]
     if custom_path:
         ver_dir = ClientSettingsPatcher.get_active_version_dir()
         if ver_dir:
@@ -58,6 +82,7 @@ def launch_single_account(
     used_shuffle_jobs: set = None,
     allow_shuffle: bool = True,
     log_prefix: str = "",
+    opts: dict = None,
 ):
     """
     Launch a single account cleanly:
@@ -66,6 +91,7 @@ def launch_single_account(
     3) Launch via RobloxAPI and track newly spawned PID(s)
     Returns (ok: bool, elapsed: float, info_msg: str).
     """
+    cfg = opts if opts is not None else snapshot_launch_options(app)
     uname = acc.get("username", "Unknown")
     uid = str(acc.get("user_id") or "")
     target = (override_target or acc.get("target") or "").strip()
@@ -76,7 +102,7 @@ def launch_single_account(
         return False, 0.0, "No Map Set"
 
     # 1) Auto-Close Duplicate Instance
-    if app.auto_close_dup_var.get():
+    if cfg["auto_close_dup"]:
         existing_pids = app.win_utils.find_roblox_pids_for_account(
             tracked_pids=acc.get("_pids") or [],
             tracker_id=acc.get("_tracker_id") or "",
@@ -91,14 +117,14 @@ def launch_single_account(
 
     # 2) Auto-Shuffle Public Server
     shuffle_note = ""
-    if allow_shuffle and app.shuffle_server_var.get() and not follow_user_id and not job_id:
+    if allow_shuffle and cfg["shuffle_server"] and not follow_user_id and not job_id:
         try:
             parsed = RobloxAPI.parse_target(target)
             if parsed.get("type") == "place":
                 picked_job, srv = RobloxAPI.pick_server_job_id(
                     parsed["place_id"],
                     cookie=acc.get("cookie", ""),
-                    prefer_smallest=app.prefer_smallest_var.get(),
+                    prefer_smallest=cfg["prefer_smallest"],
                     exclude_ids=used_shuffle_jobs,
                 )
                 if picked_job:

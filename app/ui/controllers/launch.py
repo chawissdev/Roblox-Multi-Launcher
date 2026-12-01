@@ -6,7 +6,7 @@ from tkinter import messagebox
 
 from app.config import THEME
 from app.core.roblox_api import RobloxAPI
-from app.services.launcher_service import launch_single_account, prepare_launch_environment
+from app.services.launcher_service import launch_single_account, prepare_launch_environment, snapshot_launch_options
 
 
 class LaunchMixin:
@@ -118,18 +118,19 @@ class LaunchMixin:
     def _run_launch_thread(self, indices, override_target: str = "", override_job_id: str = "", follow_user_id: str = ""):
         if self.is_launching:
             return
-        try:
-            delay = max(1, int(float(self.delay_var.get() or "2")))
-        except ValueError:
-            delay = 2
+        opts = snapshot_launch_options(self)
+        delay = max(1, int(round(opts["delay"])))
 
         self.is_launching = True
         self.stop_flag = False
         self._set_launch_button_state(True)
 
+        # Prepare mutexes, 773 lock, and settings on the main thread so the Multi-Roblox mutex
+        # stays owned by the main thread and worker() never touches Tk variables.
+        prepare_launch_environment(self, opts=opts)
+
         def worker():
             with self._launch_lock:
-                prepare_launch_environment(self)
                 total = len(indices)
                 errors = 0
                 used_shuffle_jobs = set()
@@ -156,6 +157,7 @@ class LaunchMixin:
                             used_shuffle_jobs=used_shuffle_jobs,
                             allow_shuffle=not bool(override_job_id),
                             log_prefix=f"[{pos}/{total}] ",
+                            opts=opts,
                         )
                         if ok:
                             self._append_log(f"[{pos}/{total}] Launched {acc['username']} ({details})")
@@ -177,14 +179,14 @@ class LaunchMixin:
                                 break
                             self._set_status(f"[{pos}/{total}] Waiting {sec}s before next account...", log=False)
                             time.sleep(1)
-                        if self.auto_min_var.get():
+                        if opts["auto_min"]:
                             self.win_utils.minimize_all_roblox()
 
                 # Post-launch passes: minimize at 5s + 10s so slower-loading windows still get
                 # minimized, and only trim RAM once at 15s (after clients finish initializing
                 # DirectX/assets) so EmptyWorkingSet doesn't trigger page-fault freezes on boot.
-                do_min = bool(self.auto_min_var.get())
-                do_trim = bool(self.auto_trim_var.get())
+                do_min = opts["auto_min"]
+                do_trim = opts["auto_trim"]
                 if (do_min or do_trim) and not self.stop_flag:
                     total_post_secs = 15 if do_trim else 10
                     for elapsed_sec in range(1, total_post_secs + 1):
