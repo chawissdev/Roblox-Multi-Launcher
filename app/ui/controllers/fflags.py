@@ -89,7 +89,6 @@ class FFlagsMixin:
             variables[name].set(value)
         self._schedule_next_periodic()
         self._apply_fflags_now(auto_graphics=profile.auto_graphics, restore_volume=not profile.settings["mute_volume"])
-        self._show_toast(f"Profile: {profile.label}", duration_ms=1200)
 
     def _update_profile_indicator(self):
         key = detect_profile(self._collect_settings())
