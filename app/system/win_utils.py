@@ -1,5 +1,6 @@
 """Windows Multi-Roblox mutex, Error 773 lock, window manager, RAM trim, and log inspection."""
 
+import contextlib
 import ctypes
 import ctypes.wintypes as wintypes
 import math
@@ -103,7 +104,6 @@ if sys.platform == "win32":
 
 class WindowsUtils:
     ERROR_INVALID_HANDLE = 6
-    ERROR_ALREADY_EXISTS = 183
     TH32CS_SNAPPROCESS = 0x00000002
     INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
     PROCESS_TERMINATE = 0x0001
@@ -111,7 +111,6 @@ class WindowsUtils:
     PROCESS_SET_QUOTA = 0x0100
     PROCESS_QUERY_INFORMATION = 0x0400
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-    PROCESS_VM_READ = 0x0010
     DUPLICATE_CLOSE_SOURCE = 0x00000001
     DUPLICATE_SAME_ACCESS = 0x00000002
     STATUS_INFO_LENGTH_MISMATCH = 0xC0000004
@@ -119,17 +118,12 @@ class WindowsUtils:
     ProcessCommandLineInformation = 60
     ObjectNameInformation = 1
     ObjectTypeInformation = 2
-    FILE_TYPE_DISK = 1
     MONITOR_DEFAULTTONEAREST = 2
     SWP_NOZORDER = 0x0004
     SWP_NOACTIVATE = 0x0010
-    SWP_SHOWWINDOW = 0x0040
     SWP_NOSENDCHANGING = 0x0400
     INPUT_KEYBOARD = 1
     KEYEVENTF_KEYUP = 0x0002
-    WM_CLOSE = 0x0010
-    WM_KEYDOWN = 0x0100
-    WM_KEYUP = 0x0101
     VK_ESCAPE = 0x1B
     GENERIC_READ = 0x80000000
     GENERIC_WRITE = 0x40000000
@@ -142,9 +136,28 @@ class WindowsUtils:
         self.cookies_lock_handle = None
         self.cookies_lock_path = ""
         self._maint_lock = threading.Lock()
+        self._tls = threading.local()
         self.is_windows = sys.platform == "win32"
         if self.is_windows:
             self._init_winapi()
+
+    @contextlib.contextmanager
+    def scan_cache(self):
+        """
+        Cache process snapshots, command lines, CrashHandler log maps, and log reads
+        for the duration of a single multi-account scan cycle on the current thread.
+        Nested calls safely reuse the active cache.
+        """
+        existing = getattr(self._tls, "cache", None)
+        if existing is not None:
+            yield existing
+            return
+        cache = {"cmdlines": {}, "log_snippets": {}, "log_tails": {}}
+        self._tls.cache = cache
+        try:
+            yield cache
+        finally:
+            self._tls.cache = None
 
     def _init_winapi(self):
         self.kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -190,15 +203,6 @@ class WindowsUtils:
         self.kernel32.Process32FirstW.restype = wintypes.BOOL
         self.kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
         self.kernel32.Process32NextW.restype = wintypes.BOOL
-        self.kernel32.GetFileType.argtypes = [wintypes.HANDLE]
-        self.kernel32.GetFileType.restype = wintypes.DWORD
-        self.kernel32.GetFinalPathNameByHandleW.argtypes = [
-            wintypes.HANDLE,
-            wintypes.LPWSTR,
-            wintypes.DWORD,
-            wintypes.DWORD,
-        ]
-        self.kernel32.GetFinalPathNameByHandleW.restype = wintypes.DWORD
 
         self.user32.IsWindowVisible.argtypes = [wintypes.HWND]
         self.user32.IsWindowVisible.restype = wintypes.BOOL
@@ -222,8 +226,6 @@ class WindowsUtils:
         self.user32.SetWindowPos.restype = wintypes.BOOL
         self.user32.GetForegroundWindow.argtypes = []
         self.user32.GetForegroundWindow.restype = wintypes.HWND
-        self.user32.GetParent.argtypes = [wintypes.HWND]
-        self.user32.GetParent.restype = wintypes.HWND
         self.user32.SetForegroundWindow.argtypes = [wintypes.HWND]
         self.user32.SetForegroundWindow.restype = wintypes.BOOL
         self.user32.BringWindowToTop.argtypes = [wintypes.HWND]
@@ -232,8 +234,6 @@ class WindowsUtils:
         self.user32.AttachThreadInput.restype = wintypes.BOOL
         self.user32.SendInput.argtypes = [wintypes.UINT, ctypes.c_void_p, ctypes.c_int]
         self.user32.SendInput.restype = wintypes.UINT
-        self.user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-        self.user32.PostMessageW.restype = wintypes.BOOL
         self.user32.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
         self.user32.MapVirtualKeyW.restype = wintypes.UINT
         self.user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
@@ -245,13 +245,6 @@ class WindowsUtils:
         self.user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
         self.user32.PostThreadMessageW.restype = wintypes.BOOL
 
-        self.psapi.GetModuleBaseNameW.argtypes = [
-            wintypes.HANDLE,
-            wintypes.HMODULE,
-            wintypes.LPWSTR,
-            wintypes.DWORD,
-        ]
-        self.psapi.GetModuleBaseNameW.restype = wintypes.DWORD
         self.psapi.EmptyWorkingSet.argtypes = [wintypes.HANDLE]
         self.psapi.EmptyWorkingSet.restype = wintypes.BOOL
 
@@ -284,40 +277,52 @@ class WindowsUtils:
             return ""
         return ctypes.wstring_at(us.Buffer, us.Length // 2)
 
-    def _is_tray_process(self, pid: int) -> bool:
-        """Return True if `pid` is Roblox's background system-tray helper (`--launch-to-tray`)."""
-        cmd = self.get_process_cmdline(pid)
-        return "--launch-to-tray" in cmd.lower() if cmd else False
-
-    def _enum_roblox_process_map(self, include_tray: bool = False) -> dict:
+    def _snapshot_roblox_and_crashhandlers(self):
         """
-        Return {pid: parent_pid} for running RobloxPlayerBeta.exe processes.
-        By default excludes Roblox's background `--launch-to-tray` helper so it is never
-        mistaken for a game client, tracked as an account PID, or RAM-trimmed.
+        Collect (roblox_proc_map, crashhandler_pids) in a SINGLE Toolhelp32 snapshot.
+        Reuses the thread-local scan_cache() if one is active.
         """
         if not self.is_windows:
-            return {}
+            return {}, []
+        cache = getattr(self._tls, "cache", None)
+        if cache is not None and "proc_snap" in cache:
+            return cache["proc_snap"]
         snap = self.kernel32.CreateToolhelp32Snapshot(self.TH32CS_SNAPPROCESS, 0)
         if not snap or snap == self.INVALID_HANDLE_VALUE:
-            return {}
+            return {}, []
         proc_map = {}
+        ch_pids = []
         try:
             entry = _PROCESSENTRY32W()
             entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
             ok = self.kernel32.Process32FirstW(snap, ctypes.byref(entry))
             while ok:
-                if entry.szExeFile.lower() == "robloxplayerbeta.exe":
+                exe = entry.szExeFile.lower()
+                if exe == "robloxplayerbeta.exe":
                     proc_map[entry.th32ProcessID] = entry.th32ParentProcessID
+                elif exe == "robloxcrashhandler.exe":
+                    ch_pids.append(entry.th32ProcessID)
                 ok = self.kernel32.Process32NextW(snap, ctypes.byref(entry))
         finally:
             self.kernel32.CloseHandle(snap)
-        if not include_tray and proc_map:
-            proc_map = {pid: ppid for pid, ppid in proc_map.items() if not self._is_tray_process(pid)}
-        return proc_map
+        result = (proc_map, ch_pids)
+        if cache is not None:
+            cache["proc_snap"] = result
+        return result
 
-    def _enum_roblox_pids(self, include_tray: bool = False) -> list:
-        """Return PIDs of running RobloxPlayerBeta.exe game processes."""
-        return list(self._enum_roblox_process_map(include_tray=include_tray).keys())
+    def _enum_roblox_process_map(self) -> dict:
+        """
+        Return {pid: parent_pid} for all running RobloxPlayerBeta.exe processes.
+        Note: We intentionally do NOT filter out `--launch-to-tray` command lines because
+        Roblox's warm-start Systray/NoReload feature turns an existing `--launch-to-tray`
+        process directly into an active game window while keeping its original command line.
+        Idle tray processes have no user_id/tracker_id in their logs, so they never match accounts.
+        """
+        return dict(self._snapshot_roblox_and_crashhandlers()[0])
+
+    def _enum_roblox_pids(self) -> list:
+        """Return PIDs of all running RobloxPlayerBeta.exe processes."""
+        return list(self._enum_roblox_process_map().keys())
 
     def close_roblox_singleton_handles(self) -> int:
         """Close ROBLOX_singletonEvent / ROBLOX_singletonMutex handles inside running Roblox processes."""
@@ -327,8 +332,7 @@ class WindowsUtils:
         cur_proc = self.kernel32.GetCurrentProcess()
         closed_total = 0
 
-        # Include background `--launch-to-tray` processes because they can hold ROBLOX_singletonEvent.
-        for pid in self._enum_roblox_pids(include_tray=True):
+        for pid in self._enum_roblox_pids():
             h_proc = self.kernel32.OpenProcess(
                 self.PROCESS_QUERY_INFORMATION | self.PROCESS_DUP_HANDLE, False, pid
             )
@@ -442,8 +446,11 @@ class WindowsUtils:
             self.mutex_handle = None
 
     def _enum_roblox_windows(self):
-        """Return list of (hwnd, pid) for visible Roblox windows."""
+        """Return list of (hwnd, pid) for visible Roblox windows without opening unrelated processes."""
         if not self.is_windows:
+            return []
+        roblox_pids = set(self._enum_roblox_pids())
+        if not roblox_pids:
             return []
         results = []
         WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
@@ -453,15 +460,8 @@ class WindowsUtils:
                 return True
             pid = wintypes.DWORD()
             self.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-            h_proc = self.kernel32.OpenProcess(
-                self.PROCESS_QUERY_INFORMATION | self.PROCESS_VM_READ, False, pid.value
-            )
-            if h_proc:
-                buf = ctypes.create_unicode_buffer(260)
-                if self.psapi.GetModuleBaseNameW(h_proc, None, buf, 260):
-                    if buf.value.lower() == "robloxplayerbeta.exe":
-                        results.append((hwnd, pid.value))
-                self.kernel32.CloseHandle(h_proc)
+            if pid.value in roblox_pids:
+                results.append((hwnd, pid.value))
             return True
 
         self.user32.EnumWindows(WNDENUMPROC(callback), 0)
@@ -599,21 +599,6 @@ class WindowsUtils:
         inputs[1].u.ki.dwFlags = self.KEYEVENTF_KEYUP
         self.user32.SendInput(2, ctypes.byref(inputs), ctypes.sizeof(_INPUT))
 
-    def _post_esc_message(self, hwnd):
-        scan = self.user32.MapVirtualKeyW(self.VK_ESCAPE, 0)
-        lparam_down = 1 | (scan << 16)
-        lparam_up = 1 | (scan << 16) | (1 << 30) | (1 << 31)
-        self.user32.PostMessageW(hwnd, self.WM_KEYDOWN, self.VK_ESCAPE, lparam_down)
-        time.sleep(0.02)
-        self.user32.PostMessageW(hwnd, self.WM_KEYUP, self.VK_ESCAPE, lparam_up)
-
-    def maintenance_cycle_roblox(self, mode: str = "normal") -> int:
-        """Anti-AFK on every Roblox window followed by a RAM trim (kept for compatibility)."""
-        n = self.anti_afk_roblox(mode)
-        if n >= 0:
-            self.trim_ram_roblox()
-        return n
-
     def anti_afk_roblox(self, mode: str = "normal") -> int:
         """
         Anti-AFK across all Roblox windows (ported from Tab Manager):
@@ -667,9 +652,15 @@ class WindowsUtils:
         """Read command line of a process via NtQueryInformationProcess (no admin needed for same-user procs)."""
         if not self.is_windows:
             return ""
+        cache = getattr(self._tls, "cache", None)
+        if cache is not None and pid in cache["cmdlines"]:
+            return cache["cmdlines"][pid]
         h_proc = self.kernel32.OpenProcess(self.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if not h_proc:
+            if cache is not None:
+                cache["cmdlines"][pid] = ""
             return ""
+        result = ""
         try:
             buf_size = 8192
             for _ in range(4):
@@ -680,16 +671,18 @@ class WindowsUtils:
                 )
                 if status == 0:
                     us = _UNICODE_STRING.from_buffer_copy(buf)
-                    if not us.Buffer or us.Length == 0:
-                        return ""
-                    return ctypes.wstring_at(us.Buffer, us.Length // 2)
+                    if us.Buffer and us.Length > 0:
+                        result = ctypes.wstring_at(us.Buffer, us.Length // 2)
+                    break
                 if status == self.STATUS_INFO_LENGTH_MISMATCH:
                     buf_size = max(buf_size * 2, ret_len.value + 512)
                 else:
-                    return ""
-            return ""
+                    break
         finally:
             self.kernel32.CloseHandle(h_proc)
+        if cache is not None:
+            cache["cmdlines"][pid] = result
+        return result
 
     @staticmethod
     def _parse_crashhandler_cmdline(cmdline: str):
@@ -716,20 +709,10 @@ class WindowsUtils:
         """Return {roblox_pid: [log_path, ...]} by inspecting running RobloxCrashHandler.exe command lines."""
         if not self.is_windows:
             return {}
-        snap = self.kernel32.CreateToolhelp32Snapshot(self.TH32CS_SNAPPROCESS, 0)
-        if not snap or snap == self.INVALID_HANDLE_VALUE:
-            return {}
-        ch_pids = []
-        try:
-            entry = _PROCESSENTRY32W()
-            entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
-            ok = self.kernel32.Process32FirstW(snap, ctypes.byref(entry))
-            while ok:
-                if entry.szExeFile.lower() == "robloxcrashhandler.exe":
-                    ch_pids.append(entry.th32ProcessID)
-                ok = self.kernel32.Process32NextW(snap, ctypes.byref(entry))
-        finally:
-            self.kernel32.CloseHandle(snap)
+        cache = getattr(self._tls, "cache", None)
+        if cache is not None and "log_map" in cache:
+            return cache["log_map"]
+        _, ch_pids = self._snapshot_roblox_and_crashhandlers()
 
         log_map = {}
         for ch_pid in ch_pids:
@@ -739,6 +722,8 @@ class WindowsUtils:
                 existing = [p for p in paths if os.path.isfile(p)]
                 if existing:
                     log_map.setdefault(rbx_pid, []).extend(existing)
+        if cache is not None:
+            cache["log_map"] = log_map
         return log_map
 
     def get_process_open_log_files(self, pid: int) -> list:
@@ -769,24 +754,41 @@ class WindowsUtils:
         return False
 
     def _read_log_snippet(self, path: str, max_bytes: int = 262144) -> str:
+        """
+        Read up to `max_bytes` from a Roblox log file. For large logs (e.g. a warm-start
+        tray process that sat idle for hours before joining a game), read both the head
+        and tail halves so newly written login/join markers are never missed.
+        """
+        cache = getattr(self._tls, "cache", None)
+        key = (path, max_bytes)
+        if cache is not None and key in cache["log_snippets"]:
+            return cache["log_snippets"][key]
+        text = ""
+        tail_bytes = None
+        half = max_bytes // 2
         try:
-            with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                return f.read(max_bytes)
+            size = os.path.getsize(path)
+            with open(path, "rb") as f:
+                if size <= max_bytes:
+                    raw = f.read()
+                    text = raw.decode("utf-8", errors="ignore")
+                    tail_bytes = raw[-half:] if len(raw) > half else raw
+                else:
+                    head = f.read(half)
+                    f.seek(max(half, size - half))
+                    tail_bytes = f.read(half)
+                    text = (head + b"\n" + tail_bytes).decode("utf-8", errors="ignore")
         except Exception:
-            return ""
+            text = ""
+        if cache is not None:
+            cache["log_snippets"][key] = text
+            if tail_bytes is not None and half > 0 and (path, half) not in cache["log_tails"]:
+                cache["log_tails"][(path, half)] = tail_bytes.decode("utf-8", errors="ignore")
+        return text
 
-    def find_roblox_pids_by_tracker(self, tracker_id: str) -> list:
-        """Find running RobloxPlayerBeta.exe PIDs whose command line contains the given browserTrackerId."""
-        if not self.is_windows or not tracker_id:
-            return []
-        matched = []
-        for pid in self._enum_roblox_pids():
-            cmd = self.get_process_cmdline(pid)
-            if tracker_id in cmd:
-                matched.append(pid)
-        return matched
-
-    def find_roblox_pids_for_account(self, tracked_pids=None, tracker_id: str = "", username: str = "", user_id: str = "") -> list:
+    def find_roblox_pids_for_account(
+        self, tracked_pids=None, tracker_id: str = "", user_id: str = "", exclude_pids=None
+    ) -> list:
         """
         Robustly find active RobloxPlayerBeta.exe PIDs for a specific account using 3 layers:
         1) Tracked PIDs + child processes spawned by them (parent_pid in tracked_pids)
@@ -795,50 +797,54 @@ class WindowsUtils:
         """
         if not self.is_windows:
             return []
-        proc_map = self._enum_roblox_process_map()
-        if not proc_map:
-            return []
+        with self.scan_cache():
+            proc_map = self._enum_roblox_process_map()
+            if not proc_map:
+                return []
 
-        active_pids = set(proc_map.keys())
-        tracked_set = set(tracked_pids or [])
-        matched = set()
+            excluded = set(exclude_pids or ())
+            active_pids = set(proc_map.keys()) - excluded
+            if not active_pids:
+                return []
+            tracked_set = set(tracked_pids or ()) - excluded
+            matched = set()
 
-        # Layer 1: Direct tracked PIDs + any descendant Roblox processes
-        if tracked_set:
-            matched.update(tracked_set & active_pids)
-            changed = True
-            known_parents = set(tracked_set) | matched
-            while changed:
-                changed = False
-                for pid, ppid in proc_map.items():
-                    if ppid in known_parents and pid not in matched:
+            # Layer 1: Direct tracked PIDs + any descendant Roblox processes
+            if tracked_set:
+                matched.update(tracked_set & active_pids)
+                changed = True
+                known_parents = set(tracked_set) | matched
+                while changed:
+                    changed = False
+                    for pid, ppid in proc_map.items():
+                        if pid in active_pids and ppid in known_parents and pid not in matched:
+                            matched.add(pid)
+                            known_parents.add(pid)
+                            changed = True
+
+            # Layer 2: Command line browserTrackerId match
+            if tracker_id:
+                for pid in active_pids:
+                    if pid in matched:
+                        continue
+                    if tracker_id in self.get_process_cmdline(pid):
                         matched.add(pid)
-                        known_parents.add(pid)
-                        changed = True
 
-        # Layer 2: Command line browserTrackerId match
-        if tracker_id:
-            for pid in active_pids:
-                if pid in matched:
-                    continue
-                if tracker_id in self.get_process_cmdline(pid):
-                    matched.add(pid)
+            # Layer 3: CrashHandler-mapped log file match across any unmatched Roblox processes
+            # (only by tracker_id or local user_id; never bare username, which can match other players).
+            # Scanning remaining active PIDs even when Layer 1 matched ensures a newly launched
+            # healthy tab is still discovered if an older kicked tab is also open.
+            remaining_pids = active_pids - matched
+            if remaining_pids and (tracker_id or user_id):
+                log_map = self._enum_crashhandler_log_map()
+                for pid in remaining_pids:
+                    for log_path in log_map.get(pid, ()):
+                        txt = self._read_log_snippet(log_path)
+                        if self._log_matches_account(txt, tracker_id=tracker_id, user_id=user_id):
+                            matched.add(pid)
+                            break
 
-        # Layer 3: CrashHandler-mapped log file match across any unmatched Roblox processes
-        # (only by tracker_id or local user_id; never bare username, which can match other players).
-        # Scanning remaining active PIDs even when Layer 1 matched ensures a newly launched
-        # healthy tab is still discovered if an older kicked tab is also open.
-        remaining_pids = active_pids - matched
-        if remaining_pids and (tracker_id or user_id):
-            log_map = self._enum_crashhandler_log_map()
-            for pid in remaining_pids:
-                for log_path in log_map.get(pid, ()):
-                    txt = self._read_log_snippet(log_path)
-                    if self._log_matches_account(txt, tracker_id=tracker_id, user_id=user_id):
-                        matched.add(pid)
-                        break
-
-        return sorted(matched)
+            return sorted(matched)
 
     def terminate_roblox_pids(self, pids) -> list:
         """Terminate only currently active RobloxPlayerBeta.exe processes matching `pids`. Returns closed PIDs."""
@@ -862,37 +868,51 @@ class WindowsUtils:
         """Terminate all running RobloxPlayerBeta.exe processes."""
         return len(self.terminate_roblox_pids(self._enum_roblox_pids()))
 
-    def close_roblox_pids_graceful(self, pids, wait_sec: float = 0.8) -> list:
+    def cleanup_idle_tray_roblox(self, exclude_pids=None) -> list:
         """
-        Gently close matching Roblox windows via WM_CLOSE first, wait briefly for
-        clean exit, then force-terminate any remaining PIDs. Returns closed PIDs.
+        Terminate leftover idle Roblox `--launch-to-tray` helper processes (and logged-out
+        Lua App login screens that never joined a game) without touching any active game.
+        Only terminates a PID when its command line has `--launch-to-tray` AND its
+        CrashHandler log confirms it has NOT joined a game and has NO authenticated user_id.
+        """
+        if not self.is_windows:
+            return []
+        excluded = set(exclude_pids or [])
+        with self.scan_cache():
+            rbx_pids = [p for p in self._enum_roblox_pids() if p not in excluded]
+            if not rbx_pids:
+                return []
+            tray_pids = [p for p in rbx_pids if "--launch-to-tray" in self.get_process_cmdline(p).lower()]
+            if not tray_pids:
+                return []
+            log_map = self._enum_crashhandler_log_map()
+            idle_pids = []
+            for pid in tray_pids:
+                paths = log_map.get(pid) or []
+                if not paths:
+                    continue
+                is_active_game = False
+                for p in paths:
+                    txt = self._read_log_snippet(p)
+                    if re.search(r"Joining game|GameJoinLoadTime|\brbxuid=\d+|\"?userid\"?\s*[:=]\s*[\"']?\d+", txt, re.I):
+                        is_active_game = True
+                        break
+                if not is_active_game:
+                    idle_pids.append(pid)
+        return self.terminate_roblox_pids(idle_pids)
+
+    def close_roblox_pids_graceful(self, pids, cleanup_tray: bool = True) -> list:
+        """
+        Terminate matching Roblox client PIDs cleanly without triggering Roblox's
+        WM_CLOSE stay-in-tray / returnToLuaApp login screen spawn, then optionally clean up
+        any idle `--launch-to-tray` helper processes left behind.
         """
         if not self.is_windows or not pids:
             return []
-        active_roblox = set(self._enum_roblox_pids())
-        targets = sorted(set(pids) & active_roblox)
-        if not targets:
-            return []
-
-        target_set = set(targets)
-        for hwnd, pid in self._enum_roblox_windows():
-            if pid in target_set:
-                try:
-                    self.user32.PostMessageW(hwnd, self.WM_CLOSE, 0, 0)
-                except Exception:
-                    pass
-
-        deadline = time.time() + max(0.1, wait_sec)
-        while time.time() < deadline:
-            still_alive = set(self._enum_roblox_pids()) & target_set
-            if not still_alive:
-                return targets
-            time.sleep(0.1)
-
-        remaining = sorted(set(self._enum_roblox_pids()) & target_set)
-        if remaining:
-            self.terminate_roblox_pids(remaining)
-        return targets
+        closed = self.terminate_roblox_pids(pids)
+        if closed and cleanup_tray:
+            self.cleanup_idle_tray_roblox()
+        return closed
 
     # --- Error 773 Fix (Exclusive Lock on RobloxCookies.dat) ---
     @staticmethod
@@ -949,14 +969,22 @@ class WindowsUtils:
 
     # --- Roblox Log Disconnect Detection (for Auto-Relaunch Watcher) ---
     def _read_log_tail(self, path: str, max_bytes: int = 131072) -> str:
+        cache = getattr(self._tls, "cache", None)
+        key = (path, max_bytes)
+        if cache is not None and key in cache["log_tails"]:
+            return cache["log_tails"][key]
+        text = ""
         try:
             size = os.path.getsize(path)
             with open(path, "rb") as f:
                 if size > max_bytes:
                     f.seek(size - max_bytes)
-                return f.read().decode("utf-8", errors="ignore")
+                text = f.read().decode("utf-8", errors="ignore")
         except Exception:
-            return ""
+            text = ""
+        if cache is not None:
+            cache["log_tails"][key] = text
+        return text
 
     @staticmethod
     def detect_disconnect_in_log_text(text: str):
@@ -1001,6 +1029,16 @@ class WindowsUtils:
                 return True, reason
         return False, ""
 
+
+
+def scan_session(win_utils):
+    """Enter `win_utils.scan_cache()` if supported (gracefully no-ops for unit-test mocks)."""
+    fn = getattr(win_utils, "scan_cache", None)
+    if callable(fn):
+        cm = fn()
+        if hasattr(cm, "__enter__") and hasattr(cm, "__exit__"):
+            return cm
+    return contextlib.nullcontext()
 
 
 def apply_dark_titlebar(window) -> bool:

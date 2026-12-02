@@ -6,11 +6,16 @@ from tkinter import ttk
 import urllib.parse
 
 from app.config import THEME
-from app.ui.clipboard import _attach_entry_context_menu, _attach_universal_clipboard_shortcuts
+from app.ui.clipboard import (
+    _attach_entry_context_menu,
+    _attach_universal_clipboard_shortcuts,
+    install_global_entry_shortcuts,
+)
 
 
 def setup_minimal_styles(root: tk.Tk):
     """Configure crisp, minimal dark-mode ttk styles."""
+    install_global_entry_shortcuts(root)
     style = ttk.Style(root)
     style.theme_use("clam")
 

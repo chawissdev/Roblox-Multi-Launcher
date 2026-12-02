@@ -3,10 +3,11 @@
 import threading
 import time
 import tkinter as tk
-from tkinter import messagebox, simpledialog
+from tkinter import messagebox
 
 from app.config import THEME
 from app.core.periodic import PERIODIC_INTERVAL_MS, periodic_enabled, periodic_result_message, periodic_status
+from app.ui.dialogs.input_dialog import ask_string
 
 
 class WindowToolsMixin:
@@ -192,12 +193,12 @@ class WindowToolsMixin:
         self._set_status(f"Closed {n} Roblox process(es).", log=True)
 
     def _change_password(self):
-        pw = simpledialog.askstring(
+        pw = ask_string(
+            self,
             "Change Master Password",
             "Enter a new master password,\n"
             "or leave blank to protect accounts with your Windows account instead (no password):",
             show="*",
-            parent=self,
         )
         self._bring_to_front()
         if pw is None:

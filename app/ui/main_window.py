@@ -66,6 +66,8 @@ class RobloxLauncherApp(
         self._watcher_busy = False
         self._presence_busy = False
         self._presence_stale = False
+        self._last_presence_ts = 0.0
+        self._last_watcher_checked_all = False
         self._watcher_timer_id = None
         self._presence_timer_id = None
         self._periodic_timer_id = None
@@ -79,6 +81,7 @@ class RobloxLauncherApp(
         self._settings_loaded = False
         self._server_list_cache = []
         self._log_visible = False
+        self._log_expanded = False
         self._mini_mode = False
         self._active_tab = "accounts"
 
@@ -160,10 +163,9 @@ class RobloxLauncherApp(
         self._schedule_next_periodic()
         if self.auto_relaunch_var.get():
             self._toggle_auto_relaunch(save=False)
-        if self.auto_presence_var.get():
-            self._schedule_next_presence_refresh()
         self._update_header_pills()
         self._update_profile_indicator()
+        self._sync_normal_minsize(ensure_geometry=True)
 
         self.after(600, lambda: self._refresh_statuses(silent=True))
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -206,7 +208,7 @@ class RobloxLauncherApp(
         self.header = tk.Frame(
             self,
             bg=THEME["card"],
-            padx=8,
+            padx=6,
             pady=6,
             highlightthickness=1,
             highlightbackground=THEME["border"],
@@ -219,20 +221,20 @@ class RobloxLauncherApp(
             self._on_launch_or_stop_click,
             bg=THEME["green"],
             bold=True,
-            padx=10,
+            padx=8,
             pady=3,
         )
-        self.launch_all_btn.pack(side="left", padx=(0, 4))
+        self.launch_all_btn.pack(side="left", padx=(0, 3))
 
         self.refresh_btn = make_btn(
             self.header,
             "↻",
             self._refresh_statuses,
             bg=THEME["surface_alt"],
-            padx=8,
+            padx=6,
             pady=3,
         )
-        self.refresh_btn.pack(side="left", padx=(0, 8))
+        self.refresh_btn.pack(side="left", padx=(0, 6))
         self.bind("<F5>", lambda _e: self._refresh_statuses())
 
         # Segmented Navigation Tabs
@@ -265,7 +267,7 @@ class RobloxLauncherApp(
                 borderwidth=0,
                 cursor="hand2",
                 font=("Segoe UI", 8, "bold"),
-                padx=8,
+                padx=6,
                 pady=2,
             )
             btn.pack(side="left", padx=1)
@@ -281,11 +283,11 @@ class RobloxLauncherApp(
             self._toggle_mini_mode,
             bg=THEME["surface"],
             fg=THEME["fg_dim"],
-            padx=6,
+            padx=5,
             pady=2,
             font_size=9,
         )
-        self.mini_btn.pack(side="right", padx=(5, 0))
+        self.mini_btn.pack(side="right", padx=(4, 0))
 
         # Crisp pixel icons for M (Multi-Roblox), W (Watcher), and Monitor pills
         self._icons = {
@@ -302,15 +304,15 @@ class RobloxLauncherApp(
             image=self._icons["monitor_off"],
             bg=THEME["surface"],
             cursor="hand2",
-            padx=6,
+            padx=5,
             pady=3,
             highlightthickness=1,
             highlightbackground=THEME["border"],
         )
-        self.monitor_btn.pack(side="right", padx=(4, 0))
+        self.monitor_btn.pack(side="right", padx=(3, 0))
         self.monitor_btn.bind("<Button-1>", lambda _e: self._toggle_monitor_window())
 
-        def make_pill(on_click, text="", image=None):
+        def make_pill(on_click, text="", image=None, width=None, padx=5, pady=None, font_size=8):
             kwargs = {
                 "bg": THEME["surface"],
                 "fg": THEME["fg_dim"],
@@ -319,26 +321,35 @@ class RobloxLauncherApp(
                 "highlightbackground": THEME["border"],
             }
             if image is not None:
-                kwargs.update({"image": image, "padx": 6, "pady": 3})
+                kwargs.update({"image": image, "padx": padx, "pady": 3 if pady is None else pady})
             else:
-                kwargs.update({"text": text, "font": ("Segoe UI", 8, "bold"), "padx": 6, "pady": 2})
+                kwargs.update({
+                    "text": text,
+                    "font": ("Segoe UI", font_size, "bold"),
+                    "padx": padx,
+                    "pady": 2 if pady is None else pady,
+                    "anchor": "center",
+                })
+                if width is not None:
+                    kwargs["width"] = width
             lbl = tk.Label(self.right_bar, **kwargs)
-            lbl.pack(side="left", padx=(3, 0))
+            lbl.pack(side="left", padx=(2, 0))
             lbl.bind("<Button-1>", lambda _e: on_click())
             return lbl
 
         self.pill_multi = make_pill(self._pill_toggle_multi, image=self._icons["multi_on"])
-        self.pill_773 = make_pill(lambda: self._switch_tab("settings"), text="773")
         self.pill_watcher = make_pill(self._pill_toggle_watcher, image=self._icons["watcher_off"])
-        self.pill_fps = make_pill(lambda: self._switch_tab("settings"), text="FPS")
+        self.pill_fps = make_pill(
+            lambda: self._switch_tab("settings"),
+            text="FPS",
+            padx=5,
+            pady=1,
+            font_size=7,
+        )
 
         attach_tooltip(
             self.pill_multi,
             lambda: f"Multi-Roblox Mutex: {'ON' if self.multi_var.get() else 'OFF'} (click to toggle)",
-        )
-        attach_tooltip(
-            self.pill_773,
-            lambda: f"Error 773 File Lock: {'Locked ✓' if self.win_utils.is_773_fix_active() else 'Unlocked'} (Settings)",
         )
         attach_tooltip(
             self.pill_watcher,
@@ -354,7 +365,11 @@ class RobloxLauncherApp(
         )
         attach_tooltip(
             self.mini_btn,
-            lambda: "Expand to Minimal Mode (700×440)" if self._mini_mode else "Switch to Ultra-Mini Mode (380×320)",
+            lambda: (
+                f"Expand to Minimal Mode ({WINDOW_NORMAL_SIZE[0]}×{WINDOW_NORMAL_SIZE[1]})"
+                if self._mini_mode
+                else f"Switch to Ultra-Mini Mode ({WINDOW_MINI_SIZE[0]}×{WINDOW_MINI_SIZE[1]})"
+            ),
         )
 
         # 2) Slim Bottom Status Bar (pinned at bottom — click to toggle Log drawer)
@@ -398,7 +413,7 @@ class RobloxLauncherApp(
         )
         self.log_toggle_btn.pack(side="right", padx=(6, 0))
 
-        # 3) Collapsible Activity Log Drawer (hidden by default for minimal footprint)
+        # 3) Collapsible Activity Log Drawer (hidden by default; 1-click Compact / Expand)
         self.log_drawer = tk.Frame(
             self,
             bg=THEME["status_bg"],
@@ -418,7 +433,9 @@ class RobloxLauncherApp(
             font=("Segoe UI", 7, "bold"),
         ).pack(side="left")
         make_btn(log_hdr, "Clear", self._clear_log, padx=6, pady=0, font_size=8).pack(side="right", padx=(4, 0))
-        make_btn(log_hdr, "Copy All", self._copy_all_log, padx=6, pady=0, font_size=8).pack(side="right")
+        make_btn(log_hdr, "Copy All", self._copy_all_log, padx=6, pady=0, font_size=8).pack(side="right", padx=(4, 0))
+        self.log_expand_btn = make_btn(log_hdr, "⤢ Expand", self._toggle_expand_log, padx=6, pady=0, font_size=8)
+        self.log_expand_btn.pack(side="right")
 
         log_body = tk.Frame(self.log_drawer, bg=THEME["status_bg"])
         log_body.pack(fill="both", expand=True)
@@ -480,6 +497,16 @@ class RobloxLauncherApp(
             else:
                 btn.configure(bg=THEME["bg"], fg=THEME["fg_dim"])
 
+    def _sync_normal_minsize(self, ensure_geometry: bool = False):
+        """Ensure normal-mode minimum width never clips top-bar pills (e.g. FPS box)."""
+        if self._mini_mode or not hasattr(self, "header"):
+            return
+        self.update_idletasks()
+        min_w = max(WINDOW_NORMAL_MIN[0], self.header.winfo_reqwidth() + 6)
+        self.minsize(min_w, WINDOW_NORMAL_MIN[1])
+        if ensure_geometry and WINDOW_NORMAL_SIZE[0] < min_w:
+            self.geometry(f"{min_w}x{WINDOW_NORMAL_SIZE[1]}")
+
     def _toggle_mini_mode(self):
         self._mini_mode = not self._mini_mode
         if self._mini_mode:
@@ -488,7 +515,6 @@ class RobloxLauncherApp(
                 self._toggle_log_drawer()
             self._switch_tab("accounts")
             self.nav_box.pack_forget()
-            self.pill_773.pack_forget()
             self.pill_fps.pack_forget()
             self.launch_all_btn.configure(text="■" if self.is_launching else "▶", padx=8)
             self.mini_btn.configure(text="⤢", fg=THEME["fg"])
@@ -497,12 +523,12 @@ class RobloxLauncherApp(
             self.accounts_view.set_mini_mode(True)
         else:
             self.nav_box.pack(side="left", after=self.refresh_btn)
-            self.pill_773.pack(side="left", padx=(3, 0), after=self.pill_multi)
-            self.pill_fps.pack(side="left", padx=(3, 0), after=self.pill_watcher)
-            self.launch_all_btn.configure(text="■ Stop" if self.is_launching else "▶ Launch", padx=10)
+            self.pill_fps.pack(side="left", padx=(2, 0), after=self.pill_watcher)
+            self.launch_all_btn.configure(text="■ Stop" if self.is_launching else "▶ Launch", padx=8)
             self.mini_btn.configure(text="◱", fg=THEME["fg_dim"])
-            self.minsize(*WINDOW_NORMAL_MIN)
-            self.geometry(f"{WINDOW_NORMAL_SIZE[0]}x{WINDOW_NORMAL_SIZE[1]}")
+            self._sync_normal_minsize()
+            norm_w = max(WINDOW_NORMAL_SIZE[0], self.header.winfo_reqwidth() + 6)
+            self.geometry(f"{norm_w}x{WINDOW_NORMAL_SIZE[1]}")
             self.accounts_view.set_mini_mode(False)
 
     def _pill_toggle_multi(self):
@@ -569,14 +595,6 @@ class RobloxLauncherApp(
             self.multi_var.get(),
             color_on="#166534",
         )
-        locked_773 = self.win_utils.is_773_fix_active()
-        style_text_pill(
-            self.pill_773,
-            "773",
-            locked_773,
-            color_on="#0f766e",
-            fg_on="#ccfbf1",
-        )
         style_icon_pill(
             self.pill_watcher,
             self._icons["watcher_on"],
@@ -588,7 +606,7 @@ class RobloxLauncherApp(
         fps_val = self.fps_value_var.get().strip() or "60"
         style_text_pill(
             self.pill_fps,
-            f"{fps_val}fps" if fps_on else "FPS",
+            f"{fps_val} fps" if fps_on else "FPS",
             fps_on,
             color_on="#1e3a8a",
             fg_on="#dbeafe",
@@ -597,12 +615,30 @@ class RobloxLauncherApp(
     # -----------------------------
     # Collapsible Log & Clipboard
     # -----------------------------
+    def _apply_log_height(self):
+        if self._log_expanded:
+            max_h = max(140, self.winfo_height() - 220)
+            h = min(220, max_h)
+            self.log_drawer.configure(height=h)
+            self.log_expand_btn.configure(text="⤡ Compact")
+        else:
+            self.log_drawer.configure(height=115)
+            self.log_expand_btn.configure(text="⤢ Expand")
+
+    def _toggle_expand_log(self):
+        """Clean 1-click toggle between compact (115px) and expanded Activity Log."""
+        if not self._log_visible:
+            return
+        self._log_expanded = not self._log_expanded
+        self._apply_log_height()
+
     def _toggle_log_drawer(self):
         if self._log_visible:
             self.log_drawer.pack_forget()
             self._log_visible = False
             self.log_toggle_btn.config(text="▲ Log")
         else:
+            self._apply_log_height()
             self.log_drawer.pack(fill="x", side="bottom", before=self.status_bar)
             self._log_visible = True
             self.log_toggle_btn.config(text="▼ Log")

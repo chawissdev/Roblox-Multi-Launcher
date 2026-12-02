@@ -129,18 +129,33 @@ class ClientSettingsPatcher:
         return os.path.join(version_dir, "ClientSettings", "ClientAppSettings.json")
 
     @staticmethod
-    def read_settings(version_dir: str) -> dict:
-        if not version_dir:
-            return {}
-        path = ClientSettingsPatcher.get_settings_path(version_dir)
-        if not os.path.isfile(path):
-            return {}
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                return data if isinstance(data, dict) else {}
-        except Exception:
-            return {}
+    def sync_client_settings(custom_json_path: str = "", version_dirs=None):
+        """
+        Apply custom ClientAppSettings.json to the active Roblox version, or clean up
+        legacy/denied flags across all installed versions when no custom JSON is set.
+        Returns (all_ok: bool, messages: list[str], version_dirs: list[str]).
+        """
+        custom_path = (custom_json_path or "").strip()
+        dirs = list(version_dirs) if version_dirs is not None else ClientSettingsPatcher.find_roblox_version_dirs()
+        msgs = []
+        all_ok = True
+        if custom_path:
+            if dirs:
+                ok, msg = ClientSettingsPatcher.apply_settings(dirs[0], custom_json_path=custom_path)
+                msgs.append(msg)
+                if not ok:
+                    all_ok = False
+            else:
+                msgs.append("Roblox version folder not found for FFlags.")
+                all_ok = False
+        else:
+            for ver_dir in dirs:
+                if os.path.isfile(ClientSettingsPatcher.get_settings_path(ver_dir)):
+                    ok, msg = ClientSettingsPatcher.apply_settings(ver_dir, custom_json_path="")
+                    msgs.append(msg)
+                    if not ok:
+                        all_ok = False
+        return all_ok, msgs, dirs
 
     @staticmethod
     @_locked
@@ -300,7 +315,6 @@ class ClientSettingsPatcher:
         fps_value: int = 60,
         low_gfx: bool = False,
         mute_volume: bool = False,
-        tiny_window: bool = False,
         xml_path: str = None,
         auto_graphics: bool = False,
         restore_volume: bool = False,
@@ -310,7 +324,6 @@ class ClientSettingsPatcher:
         - FramerateCap (FPS limit — works on Roblox 2025/2026 even with FFlag allowlist!)
         - SavedQualityLevel=1, GraphicsQualityLevel=1, ReducedMotion=true, Fullscreen=false (Low Graphics)
         - MasterVolume=0 (Mute audio for AFK farming)
-        - StartScreenSize=320x240, Fullscreen=false, StartMaximized=false (Tiny Window mode)
         - auto_graphics: SavedQualityLevel=0 (Automatic), ReducedMotion=false; ignored if low_gfx
         - restore_volume: if muted, bring MasterVolume back to the pre-mute backup value (left at 0
           if the user's own backup was 0; DEFAULT_VOLUME if no backup); ignored if mute_volume
@@ -320,7 +333,7 @@ class ClientSettingsPatcher:
         if not path or not os.path.isfile(path):
             return False, "GlobalBasicSettings_13.xml not found (launch Roblox once first)."
 
-        if not (fps_enabled or low_gfx or mute_volume or tiny_window or auto_graphics or restore_volume):
+        if not (fps_enabled or low_gfx or mute_volume or auto_graphics or restore_volume):
             return True, "No GlobalBasicSettings changes enabled."
 
         try:
@@ -350,8 +363,7 @@ class ClientSettingsPatcher:
             xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "bool", "ReducedMotion", "true")
             xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "bool", "Fullscreen", "false")
             xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "bool", "StartMaximized", "false")
-            if not tiny_window:
-                xml_text = ClientSettingsPatcher._set_xml_vector2(xml_text, "StartScreenSize", 800, 600)
+            xml_text = ClientSettingsPatcher._set_xml_vector2(xml_text, "StartScreenSize", 800, 600)
             parts.append("Graphics=Min(1/10)")
         elif auto_graphics:
             xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "token", "SavedQualityLevel", "0")
@@ -380,12 +392,6 @@ class ClientSettingsPatcher:
                 if vol is not None:
                     xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "float", "MasterVolume", vol)
                     parts.append(f"Volume={vol}")
-
-        if tiny_window:
-            xml_text = ClientSettingsPatcher._set_xml_vector2(xml_text, "StartScreenSize", 320, 240)
-            xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "bool", "Fullscreen", "false")
-            xml_text = ClientSettingsPatcher._set_xml_prop(xml_text, "bool", "StartMaximized", "false")
-            parts.append("Window=320x240")
 
         if not parts:
             return True, "No GlobalBasicSettings changes needed."

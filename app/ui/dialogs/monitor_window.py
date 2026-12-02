@@ -7,7 +7,7 @@ from tkinter import ttk
 
 from app.config import THEME
 from app.system.monitor import SystemMonitor
-from app.system.win_utils import apply_dark_titlebar
+from app.system.win_utils import apply_dark_titlebar, scan_session
 from app.ui.theme import attach_tooltip, make_btn
 from app.ui.visibility import is_hidden
 
@@ -15,11 +15,12 @@ from app.ui.visibility import is_hidden
 class MonitorWindow(tk.Toplevel):
     """
     On-demand floating monitor window.
-    Only polls CPU/RAM/Temp while open; closing stops all timers (0% CPU overhead).
+    Only polls CPU/RAM/Temp while open and visible; minimizing or closing stops timers (0% CPU overhead).
     """
 
     POLL_MS = 2000
-    TEMP_POLL_SEC = 20.0
+    TEMP_POLL_SEC = 60.0
+    UNMATCHED_RESCAN_SEC = 30.0
 
     def __init__(self, app, on_close=None):
         super().__init__(app)
@@ -31,8 +32,10 @@ class MonitorWindow(tk.Toplevel):
         self._poll_busy = False
         self._temp_busy = False
         self._last_temp_query_ts = 0.0
+        self._last_unmatched_pids = frozenset()
+        self._last_unmatched_scan_ts = 0.0
         self._pinned = False
-        self._paused = False  # True while minimized/hidden: polling skipped to save CPU
+        self._paused = False  # True while minimized/hidden: timer stopped completely to save CPU
 
         self.title("Resource Monitor")
         self.geometry("410x300")
@@ -62,6 +65,7 @@ class MonitorWindow(tk.Toplevel):
         self._build_ui()
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.bind("<Map>", self._on_map, add="+")
+        self.bind("<Unmap>", self._on_unmap, add="+")
 
         # Prime baseline CPU deltas immediately, then start 2s refresh loop
         self.monitor.get_system_cpu_percent()
@@ -197,15 +201,25 @@ class MonitorWindow(tk.Toplevel):
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _schedule_next(self):
-        if self._closed:
-            return
+    def _cancel_timer(self):
         if self._timer_id:
             try:
                 self.after_cancel(self._timer_id)
             except Exception:
                 pass
+            self._timer_id = None
+
+    def _schedule_next(self):
+        if self._closed or self._paused:
+            return
+        self._cancel_timer()
         self._timer_id = self.after(self.POLL_MS, self._poll_once)
+
+    def _on_unmap(self, event):
+        """Window minimized/hidden: stop timer completely until <Map> restores it."""
+        if event.widget is self and not self._closed:
+            self._paused = True
+            self._cancel_timer()
 
     def _on_map(self, event):
         """Window shown again: resume polling immediately instead of waiting a full tick."""
@@ -220,9 +234,8 @@ class MonitorWindow(tk.Toplevel):
             return
         self._timer_id = None
         if is_hidden(self):
-            # Minimized: skip all Win32/process queries; the cheap Tk timer keeps checking.
+            # Minimized: pause completely until <Map> wakes us up (0 wakeups while hidden).
             self._paused = True
-            self._schedule_next()
             return
         if self._poll_busy:
             self._schedule_next()
@@ -246,32 +259,62 @@ class MonitorWindow(tk.Toplevel):
                 sys_cpu = self.monitor.get_system_cpu_percent()
                 used_gb, total_gb, ram_pct = self.monitor.get_system_memory()
 
-                all_rbx_pids = set(self.app.win_utils._enum_roblox_pids())
-                matched_pids = set()
-                rows = []
+                with scan_session(self.app.win_utils):
+                    all_rbx_pids = set(self.app.win_utils._enum_roblox_pids())
+                    matched_pids = set()
+                    rows = []
+                    idle_accounts = []
 
-                for idx, acc in enumerate(accounts_snapshot):
-                    uname = f"Account #{idx + 1}" if hide_names else acc.get("username", "Unknown")
-                    tracked = [p for p in (acc.get("_pids") or []) if p in all_rbx_pids]
-                    if not tracked and (all_rbx_pids - matched_pids):
-                        tracked = self.app.win_utils.find_roblox_pids_for_account(
-                            tracked_pids=[],
-                            tracker_id=acc.get("_tracker_id") or "",
-                            username=acc.get("username", ""),
-                            user_id=str(acc.get("user_id") or ""),
-                        )
-                        tracked = [p for p in tracked if p in all_rbx_pids and p not in matched_pids]
-                    if tracked:
-                        acc["_pids"] = tracked
-                        matched_pids.update(tracked)
-                        acc_cpu = 0.0
-                        acc_ram = 0.0
-                        for pid in tracked:
-                            c, r = self.monitor.get_process_stats(pid)
-                            acc_cpu += c
-                            acc_ram += r
-                        pid_str = ",".join(str(p) for p in tracked)
-                        rows.append((uname, pid_str, acc_cpu, acc_ram))
+                    # Fast pass: keep already-tracked live PIDs without touching logs
+                    for idx, acc in enumerate(accounts_snapshot):
+                        uname = f"Account #{idx + 1}" if hide_names else acc.get("username", "Unknown")
+                        tracked = [p for p in (acc.get("_pids") or []) if p in all_rbx_pids and p not in matched_pids]
+                        if tracked:
+                            acc["_pids"] = tracked
+                            matched_pids.update(tracked)
+                            acc_cpu = 0.0
+                            acc_ram = 0.0
+                            for pid in tracked:
+                                c, r = self.monitor.get_process_stats(pid)
+                                acc_cpu += c
+                                acc_ram += r
+                            rows.append((uname, ",".join(str(p) for p in tracked), acc_cpu, acc_ram))
+                        else:
+                            idle_accounts.append((uname, acc))
+
+                    # Only scan logs for unmatched PIDs when the unmatched set changes or every 30s
+                    # (prevents rescanning every 2s forever when an external "Roblox (Other)" client is open).
+                    unmatched_now = frozenset(all_rbx_pids - matched_pids)
+                    now_mono = time.monotonic()
+                    should_scan_unmatched = bool(unmatched_now) and (
+                        unmatched_now != self._last_unmatched_pids
+                        or (now_mono - self._last_unmatched_scan_ts) >= self.UNMATCHED_RESCAN_SEC
+                    )
+                    if should_scan_unmatched:
+                        self._last_unmatched_scan_ts = now_mono
+                        for uname, acc in idle_accounts:
+                            if not (all_rbx_pids - matched_pids):
+                                break
+                            tracked = self.app.win_utils.find_roblox_pids_for_account(
+                                tracked_pids=[],
+                                tracker_id=acc.get("_tracker_id") or "",
+                                user_id=str(acc.get("user_id") or ""),
+                                exclude_pids=matched_pids,
+                            )
+                            tracked = [p for p in tracked if p in all_rbx_pids and p not in matched_pids]
+                            if tracked:
+                                acc["_pids"] = tracked
+                                matched_pids.update(tracked)
+                                acc_cpu = 0.0
+                                acc_ram = 0.0
+                                for pid in tracked:
+                                    c, r = self.monitor.get_process_stats(pid)
+                                    acc_cpu += c
+                                    acc_ram += r
+                                rows.append((uname, ",".join(str(p) for p in tracked), acc_cpu, acc_ram))
+                        self._last_unmatched_pids = frozenset(all_rbx_pids - matched_pids)
+                    elif not unmatched_now:
+                        self._last_unmatched_pids = frozenset()
 
                 # Any remaining Roblox processes not matched to a saved account
                 for pid in sorted(all_rbx_pids - matched_pids):
@@ -302,12 +345,18 @@ class MonitorWindow(tk.Toplevel):
                     else:
                         self.rbx_total_var.set("Roblox: 0 running")
 
-                    sel = self.tree.selection()
-                    self.tree.delete(*self.tree.get_children())
+                    # Update Treeview rows in-place to avoid destroying/recreating widgets every 2s
+                    existing = list(self.tree.get_children())
                     for i, (name, pid_str, cpu_v, ram_v) in enumerate(rows):
-                        self.tree.insert("", "end", iid=str(i), values=(name, pid_str, f"{cpu_v:.1f}%", f"{ram_v:.0f} MB"))
-                    if sel and sel[0] in self.tree.get_children():
-                        self.tree.selection_set(sel[0])
+                        iid = str(i)
+                        vals = (name, pid_str, f"{cpu_v:.1f}%", f"{ram_v:.0f} MB")
+                        if i < len(existing) and existing[i] == iid:
+                            if tuple(self.tree.item(iid, "values")) != vals:
+                                self.tree.item(iid, values=vals)
+                        else:
+                            self.tree.insert("", "end", iid=iid, values=vals)
+                    for extra in existing[len(rows):]:
+                        self.tree.delete(extra)
 
                     self._schedule_next()
 
@@ -322,12 +371,7 @@ class MonitorWindow(tk.Toplevel):
         if self._closed:
             return
         self._closed = True
-        if self._timer_id:
-            try:
-                self.after_cancel(self._timer_id)
-            except Exception:
-                pass
-            self._timer_id = None
+        self._cancel_timer()
         try:
             self.destroy()
         except Exception:

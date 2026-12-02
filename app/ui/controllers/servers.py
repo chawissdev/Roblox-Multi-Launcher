@@ -2,9 +2,10 @@
 
 import re
 import threading
-from tkinter import messagebox, simpledialog
+from tkinter import messagebox
 
 from app.core.roblox_api import RobloxAPI
+from app.ui.dialogs.input_dialog import ask_string
 
 
 class ServersMixin:
@@ -195,7 +196,7 @@ class ServersMixin:
         sel = self.accounts_view.get_selected_indices()
         if not sel:
             return
-        uname = simpledialog.askstring("Follow User", "Enter Roblox username to follow:", parent=self)
+        uname = ask_string(self, "Follow User", "Enter Roblox username to follow:")
         self._bring_to_front()
         if uname and uname.strip():
             self.follow_user_var.set(uname.strip())

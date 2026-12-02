@@ -4,13 +4,14 @@ import os
 import sys
 import threading
 import time
-from tkinter import messagebox, simpledialog
+from tkinter import messagebox
 
 from app.config import THEME
 from app.core import dpapi
 from app.core.cdp_login import BrowserLoginHelper
 from app.core.roblox_api import RobloxAPI
 from app.ui.dialogs.account_dialog import AccountDialog
+from app.ui.dialogs.input_dialog import ask_string
 
 
 class AccountsMixin:
@@ -96,12 +97,12 @@ class AccountsMixin:
 
     def _load_accounts(self):
         if not self.storage.exists():
-            pw = simpledialog.askstring(
+            pw = ask_string(
+                self,
                 "Create Master Password",
                 "Set a master password to encrypt your cookies,\n"
                 "or leave blank to protect them with your Windows account (no password needed):",
                 show="*",
-                parent=self,
             )
             self.master_password = pw or ""
             self._save_accounts()
@@ -121,7 +122,7 @@ class AccountsMixin:
             self._load_data(data)
         elif scheme == "password":
             for _ in range(3):
-                pw = simpledialog.askstring("Unlock Accounts", "Enter Master Password:", show="*", parent=self)
+                pw = ask_string(self, "Unlock Accounts", "Enter Master Password:", show="*")
                 if pw is None:
                     self.destroy()
                     sys.exit(0)
@@ -346,10 +347,10 @@ class AccountsMixin:
                 parent=self,
             )
             return
-        target = simpledialog.askstring(
-            f"+MAP ({len(sel)} account{'s' if len(sel) > 1 else ''})",
+        target = ask_string(
+            self,
+            f"+ Map ({len(sel)} account{'s' if len(sel) > 1 else ''})",
             f"Set Map / Server Link for {len(sel)} highlighted account(s):\n(Place ID, Game URL, or Private Server Share Link)",
-            parent=self,
         )
         self._bring_to_front()
         if target is None:

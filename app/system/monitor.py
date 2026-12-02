@@ -201,6 +201,45 @@ class SystemMonitor:
             pass
         return ""
 
+    _TEMP_PROVIDERS = {
+        "lhm": (
+            "LibreHardwareMonitor",
+            "$s = Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor -ErrorAction Stop "
+            "| Where-Object { $_.SensorType -eq 'Temperature' -and $_.Name -match 'CPU Package|Core \\(Tctl|CPU Core|CPU' } "
+            "| Select-Object -First 1; if ($s -and $s.Value -gt 5) { [math]::Round($s.Value, 1) }",
+        ),
+        "ohm": (
+            "OpenHardwareMonitor",
+            "$s = Get-CimInstance -Namespace root/OpenHardwareMonitor -ClassName Sensor -ErrorAction Stop "
+            "| Where-Object { $_.SensorType -eq 'Temperature' -and $_.Name -match 'CPU Package|CPU Core|CPU' } "
+            "| Select-Object -First 1; if ($s -and $s.Value -gt 5) { [math]::Round($s.Value, 1) }",
+        ),
+        "perf_tz": (
+            "Thermal Zone",
+            "$zones = Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction Stop; "
+            "$vals = foreach ($z in $zones) { "
+            "  $c = if ($z.HighPrecisionTemperature -gt 2000) { ($z.HighPrecisionTemperature / 10.0) - 273.15 } "
+            "       elseif ($z.Temperature -gt 200) { $z.Temperature - 273.15 } else { $null }; "
+            "  if ($c -ne $null -and $c -ge 15 -and $c -le 120) { [PSCustomObject]@{ Name=$z.Name; C=[math]::Round($c,1) } } "
+            "}; "
+            "$pick = ($vals | Where-Object { $_.Name -match 'CPU|PKG|SOC|THRM|TZ0' } | Select-Object -First 1); "
+            "if (-not $pick) { $pick = ($vals | Sort-Object C -Descending | Select-Object -First 1) }; "
+            "if ($pick) { $pick.C }",
+        ),
+        "acpi": (
+            "ACPI ThermalZone",
+            "$zones = Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop; "
+            "$vals = foreach ($t in $zones) { "
+            "  if ($t.CurrentTemperature -gt 2000) { "
+            "    $c = ($t.CurrentTemperature / 10.0) - 273.15; "
+            "    if ($c -ge 15 -and $c -le 120) { [math]::Round($c, 1) } "
+            "  } "
+            "}; "
+            "$pick = ($vals | Sort-Object -Descending | Select-Object -First 1); "
+            "if ($pick) { $pick }",
+        ),
+    }
+
     def query_cpu_temperature(self, force_retry: bool = False) -> tuple:
         """
         Query overall CPU temperature (°C) on Windows.
@@ -216,44 +255,7 @@ class SystemMonitor:
         if self._temp_provider == "unavailable":
             return None, "No sensor (open LibreHardwareMonitor or run as Admin)"
 
-        providers = {
-            "lhm": (
-                "LibreHardwareMonitor",
-                "$s = Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor -ErrorAction Stop "
-                "| Where-Object { $_.SensorType -eq 'Temperature' -and $_.Name -match 'CPU Package|Core \\(Tctl|CPU Core|CPU' } "
-                "| Select-Object -First 1; if ($s) { [math]::Round($s.Value, 1) }",
-            ),
-            "ohm": (
-                "OpenHardwareMonitor",
-                "$s = Get-CimInstance -Namespace root/OpenHardwareMonitor -ClassName Sensor -ErrorAction Stop "
-                "| Where-Object { $_.SensorType -eq 'Temperature' -and $_.Name -match 'CPU Package|CPU Core|CPU' } "
-                "| Select-Object -First 1; if ($s) { [math]::Round($s.Value, 1) }",
-            ),
-            "perf_tz": (
-                "Thermal Zone",
-                "$zones = Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction Stop; "
-                "$vals = foreach ($z in $zones) { "
-                "  $c = if ($z.HighPrecisionTemperature -gt 2000) { ($z.HighPrecisionTemperature / 10.0) - 273.15 } "
-                "       elseif ($z.Temperature -gt 200) { $z.Temperature - 273.15 } else { $null }; "
-                "  if ($c -ne $null -and $c -ge 15 -and $c -le 120) { [PSCustomObject]@{ Name=$z.Name; C=[math]::Round($c,1) } } "
-                "}; "
-                "$pick = ($vals | Where-Object { $_.Name -match 'CPU|PKG|SOC|THRM|TZ0' } | Select-Object -First 1); "
-                "if (-not $pick) { $pick = ($vals | Sort-Object C -Descending | Select-Object -First 1) }; "
-                "if ($pick) { $pick.C }",
-            ),
-            "acpi": (
-                "ACPI ThermalZone",
-                "$zones = Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop; "
-                "$vals = foreach ($t in $zones) { "
-                "  if ($t.CurrentTemperature -gt 2000) { "
-                "    $c = ($t.CurrentTemperature / 10.0) - 273.15; "
-                "    if ($c -ge 15 -and $c -le 120) { [math]::Round($c, 1) } "
-                "  } "
-                "}; "
-                "$pick = ($vals | Sort-Object -Descending | Select-Object -First 1); "
-                "if ($pick) { $pick }",
-            ),
-        }
+        providers = self._TEMP_PROVIDERS
 
         # Fast single-provider re-poll once we know which provider works
         if self._temp_provider in providers:
@@ -272,41 +274,9 @@ class SystemMonitor:
             self._temp_provider = None
 
         # Combined single PowerShell invocation to probe all providers (avoids 4x startup delay)
-        probe_script = (
-            "try { "
-            "  $s = Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor -ErrorAction Stop "
-            "  | Where-Object { $_.SensorType -eq 'Temperature' -and $_.Name -match 'CPU Package|Core \\(Tctl|CPU Core|CPU' } "
-            "  | Select-Object -First 1; "
-            "  if ($s -and $s.Value -gt 5) { Write-Output ('lhm|' + [math]::Round($s.Value, 1)); exit 0 } "
-            "} catch {}; "
-            "try { "
-            "  $s = Get-CimInstance -Namespace root/OpenHardwareMonitor -ClassName Sensor -ErrorAction Stop "
-            "  | Where-Object { $_.SensorType -eq 'Temperature' -and $_.Name -match 'CPU Package|CPU Core|CPU' } "
-            "  | Select-Object -First 1; "
-            "  if ($s -and $s.Value -gt 5) { Write-Output ('ohm|' + [math]::Round($s.Value, 1)); exit 0 } "
-            "} catch {}; "
-            "try { "
-            "  $zones = Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction Stop; "
-            "  $vals = foreach ($z in $zones) { "
-            "    $c = if ($z.HighPrecisionTemperature -gt 2000) { ($z.HighPrecisionTemperature / 10.0) - 273.15 } "
-            "         elseif ($z.Temperature -gt 200) { $z.Temperature - 273.15 } else { $null }; "
-            "    if ($c -ne $null -and $c -ge 15 -and $c -le 120) { [PSCustomObject]@{ Name=$z.Name; C=[math]::Round($c,1) } } "
-            "  }; "
-            "  $pick = ($vals | Where-Object { $_.Name -match 'CPU|PKG|SOC|THRM|TZ0' } | Select-Object -First 1); "
-            "  if (-not $pick) { $pick = ($vals | Sort-Object C -Descending | Select-Object -First 1) }; "
-            "  if ($pick) { Write-Output ('perf_tz|' + $pick.C); exit 0 } "
-            "} catch {}; "
-            "try { "
-            "  $zones = Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop; "
-            "  $vals = foreach ($t in $zones) { "
-            "    if ($t.CurrentTemperature -gt 2000) { "
-            "      $c = ($t.CurrentTemperature / 10.0) - 273.15; "
-            "      if ($c -ge 15 -and $c -le 120) { [math]::Round($c, 1) } "
-            "    } "
-            "  }; "
-            "  $pick = ($vals | Sort-Object -Descending | Select-Object -First 1); "
-            "  if ($pick) { Write-Output ('acpi|' + $pick); exit 0 } "
-            "} catch {};"
+        probe_script = " ".join(
+            f"try {{ $v = (& {{ {cmd} }}); if ($v -ne $null) {{ Write-Output ('{key}|' + $v); exit 0 }} }} catch {{}};"
+            for key, (_, cmd) in providers.items()
         )
         out = self._run_ps_one_liner(probe_script, timeout=7.0)
         if out and "|" in out:

@@ -38,10 +38,11 @@ class FFlagsMixin:
         self._update_773_status_label()
         self._on_setting_changed()
 
-    def _rescan_roblox_version(self, silent: bool = False):
+    def _rescan_roblox_version(self, silent: bool = False, ver_dir=None):
         xml_path = ClientSettingsPatcher.get_global_settings_path()
         summary = ClientSettingsPatcher.read_global_settings_summary(xml_path)
-        ver_dir = ClientSettingsPatcher.get_active_version_dir()
+        if ver_dir is None:
+            ver_dir = ClientSettingsPatcher.get_active_version_dir()
 
         parts = []
         if summary:
@@ -136,24 +137,10 @@ class FFlagsMixin:
                 all_ok = False
 
         # ClientAppSettings.json: custom JSON on active version, or clean up legacy flags across all versions.
-        custom_path = self.custom_fflags_var.get().strip()
-        if custom_path:
-            ver_dir = ClientSettingsPatcher.get_active_version_dir()
-            if ver_dir:
-                ok2, msg2 = ClientSettingsPatcher.apply_settings(ver_dir, custom_json_path=custom_path)
-                msgs.append(msg2)
-                if not ok2:
-                    all_ok = False
-            else:
-                msgs.append("Roblox version folder not found for FFlags.")
-                all_ok = False
-        else:
-            for ver_dir in ClientSettingsPatcher.find_roblox_version_dirs():
-                if os.path.isfile(ClientSettingsPatcher.get_settings_path(ver_dir)):
-                    ok2, msg2 = ClientSettingsPatcher.apply_settings(ver_dir, custom_json_path="")
-                    msgs.append(msg2)
-                    if not ok2:
-                        all_ok = False
+        ok2, fflag_msgs, ver_dirs = ClientSettingsPatcher.sync_client_settings(self.custom_fflags_var.get())
+        msgs.extend(fflag_msgs)
+        if not ok2:
+            all_ok = False
 
         if not msgs:
             messagebox.showinfo(
@@ -165,7 +152,7 @@ class FFlagsMixin:
 
         combined = " | ".join(msgs)
         self._set_status(combined, log=True)
-        self._rescan_roblox_version(silent=True)
+        self._rescan_roblox_version(silent=True, ver_dir=(ver_dirs[0] if ver_dirs else None))
         self._on_setting_changed()
         if not all_ok:
             messagebox.showerror("Settings Error", combined, parent=self)
@@ -174,7 +161,8 @@ class FFlagsMixin:
         msgs = []
         _, msg_xml = ClientSettingsPatcher.reset_global_settings()
         msgs.append(msg_xml)
-        for ver_dir in ClientSettingsPatcher.find_roblox_version_dirs():
+        ver_dirs = ClientSettingsPatcher.find_roblox_version_dirs()
+        for ver_dir in ver_dirs:
             _, msg_json = ClientSettingsPatcher.reset_settings(ver_dir)
             if "Removed" in msg_json:
                 msgs.append(msg_json)
@@ -183,5 +171,5 @@ class FFlagsMixin:
         self.mute_vol_var.set(False)
         self.custom_fflags_var.set("")
         self._set_status(" | ".join(msgs), log=True)
-        self._rescan_roblox_version(silent=True)
+        self._rescan_roblox_version(silent=True, ver_dir=(ver_dirs[0] if ver_dirs else None))
         self._on_setting_changed()

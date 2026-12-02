@@ -37,6 +37,33 @@ def _attach_universal_clipboard_shortcuts(widget, read_only: bool = False):
     widget.bind("<Control-KeyPress>", on_ctrl_key)
 
 
+def install_global_entry_shortcuts(root: tk.Misc):
+    """Enable EN/TH Ctrl+A/C/V/X on every tk.Entry across the app (including built-in dialogs)."""
+    def on_entry_ctrl(event):
+        w = event.widget
+        if not isinstance(w, tk.Entry):
+            return None
+        kc = event.keycode
+        if kc == 67:  # Ctrl+C
+            w.event_generate("<<Copy>>")
+            return "break"
+        if kc == 65:  # Ctrl+A
+            w.selection_range(0, "end")
+            w.icursor("end")
+            return "break"
+        state = str(w.cget("state"))
+        if state not in ("readonly", "disabled"):
+            if kc == 86:  # Ctrl+V
+                w.event_generate("<<Paste>>")
+                return "break"
+            if kc == 88:  # Ctrl+X
+                w.event_generate("<<Cut>>")
+                return "break"
+        return None
+
+    root.bind_class("Entry", "<Control-KeyPress>", on_entry_ctrl)
+
+
 def _attach_entry_context_menu(entry: tk.Entry, read_only: bool = False):
     """Add right-click Copy / Paste / Cut / Select All menu to a tk.Entry."""
     _attach_universal_clipboard_shortcuts(entry, read_only=read_only)

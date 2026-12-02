@@ -94,6 +94,80 @@ class CrashHandlerAndLogMatchTests(unittest.TestCase):
         self.assertFalse(WindowsUtils._log_matches_account(log, tracker_id="12345678901", user_id="444555666"))
         self.assertFalse(WindowsUtils._log_matches_account(log, tracker_id="", user_id="444555666"))
 
+    def test_read_log_snippet_reads_tail_of_large_warm_tray_log(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "warm_tray.log")
+            with open(p, "w", encoding="utf-8") as f:
+                f.write("idle tray log line\n" * 20000)  # > 360 KB
+                f.write("LogWin32BTId rbxuid=555666777&browserid=11223344556\n")
+            snippet = WindowsUtils()._read_log_snippet(p, max_bytes=4096)
+            self.assertTrue(WindowsUtils._log_matches_account(snippet, tracker_id="11223344556"))
+            self.assertTrue(WindowsUtils._log_matches_account(snippet, user_id="555666777"))
+
+    def test_scan_cache_reuses_snapshot_and_log_reads_across_accounts(self):
+        with tempfile.TemporaryDirectory() as d:
+            log1 = os.path.join(d, "p1.log")
+            log2 = os.path.join(d, "p2.log")
+            with open(log1, "w", encoding="utf-8") as f:
+                f.write("! Joining game 1\nLogWin32BTId rbxuid=101\n")
+            with open(log2, "w", encoding="utf-8") as f:
+                f.write("! Joining game 2\nLogWin32BTId rbxuid=202\nSending disconnect with reason: Kick\n")
+
+            w = WindowsUtils()
+            w.is_windows = True
+            counts = {"snap": 0, "cmd": 0, "open": 0}
+
+            def fake_snap():
+                cache = getattr(w._tls, "cache", None)
+                if cache is not None and "proc_snap" in cache:
+                    return cache["proc_snap"]
+                counts["snap"] += 1
+                res = ({1001: 1, 1002: 1}, [9001, 9002])
+                if cache is not None:
+                    cache["proc_snap"] = res
+                return res
+
+            def fake_cmd(pid):
+                cache = getattr(w._tls, "cache", None)
+                if cache is not None and pid in cache["cmdlines"]:
+                    return cache["cmdlines"][pid]
+                counts["cmd"] += 1
+                mapping = {
+                    9001: f'RobloxCrashHandler.exe --annotation=PID=1001 --attachment=a="{log1}"',
+                    9002: f'RobloxCrashHandler.exe --annotation=PID=1002 --attachment=a="{log2}"',
+                }
+                val = mapping.get(pid, "")
+                if cache is not None:
+                    cache["cmdlines"][pid] = val
+                return val
+
+            w._snapshot_roblox_and_crashhandlers = fake_snap
+            w.get_process_cmdline = fake_cmd
+
+            real_open = open
+
+            def counting_open(path, *args, **kwargs):
+                if path in (log1, log2):
+                    counts["open"] += 1
+                return real_open(path, *args, **kwargs)
+
+            from unittest import mock
+
+            with mock.patch("builtins.open", side_effect=counting_open):
+                with w.scan_cache():
+                    p1 = w.find_roblox_pids_for_account(user_id="101")
+                    p2 = w.find_roblox_pids_for_account(user_id="202", exclude_pids=set(p1))
+                    d1 = w.check_process_log_disconnected(1001)
+                    d2 = w.check_process_log_disconnected(1002)
+
+            self.assertEqual(p1, [1001])
+            self.assertEqual(p2, [1002])
+            self.assertEqual(d1, (False, ""))
+            self.assertTrue(d2[0])
+            # Single snapshot and single read per log file across all 4 operations
+            self.assertEqual(counts["snap"], 1)
+            self.assertEqual(counts["open"], 2)
+
     def test_anti_afk_sends_even_esc_count(self):
         w = WindowsUtils()
         w.is_windows = True

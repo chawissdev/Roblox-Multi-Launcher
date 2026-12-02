@@ -1,6 +1,5 @@
 """Core launch, Auto-Relaunch Watcher, and Live Presence execution helpers."""
 
-import os
 import time
 
 from app.core.fflags import ClientSettingsPatcher
@@ -38,6 +37,9 @@ def prepare_launch_environment(app, opts: dict = None):
     """Ensure Multi-Roblox mutex, Error 773 lock, and FFlags/FPS settings are applied before launch."""
     cfg = opts if opts is not None else snapshot_launch_options(app)
     if cfg["multi_roblox"]:
+        # Clear any idle `--launch-to-tray` helpers left over from previously closed clients
+        # so they don't pile up in the tray or hijack new launches via WebPlay NoReload.
+        app.win_utils.cleanup_idle_tray_roblox()
         ok, msg = app.win_utils.enable_multi_roblox()
         if not ok:
             app._append_log(f"WARNING: {msg}")
@@ -47,6 +49,13 @@ def prepare_launch_environment(app, opts: dict = None):
         app.after(0, app._update_773_status_label)
         app.after(0, app._update_header_pills)
 
+    # Roblox wipes ClientSettings/ on every update, so re-apply custom FFlags before each launch.
+    # When no custom JSON is configured, clean up legacy/denied flags across every installed
+    # Roblox version directory so stale files can never linger in the active version.
+    _, fflag_msgs, ver_dirs = ClientSettingsPatcher.sync_client_settings(cfg["custom_fflags"])
+    for msg in fflag_msgs:
+        app._append_log(msg)
+
     if cfg["fps_enabled"] or cfg["low_gfx"] or cfg["mute_volume"]:
         _, msg = ClientSettingsPatcher.apply_global_settings(
             fps_enabled=cfg["fps_enabled"],
@@ -55,22 +64,35 @@ def prepare_launch_environment(app, opts: dict = None):
             mute_volume=cfg["mute_volume"],
         )
         app._append_log(msg)
-        app.after(0, lambda: app._rescan_roblox_version(silent=True))
+        active_ver = ver_dirs[0] if ver_dirs else None
+        app.after(0, lambda vd=active_ver: app._rescan_roblox_version(silent=True, ver_dir=vd))
 
-    # Roblox wipes ClientSettings/ on every update, so re-apply custom FFlags before each launch.
-    # When no custom JSON is configured, clean up legacy/denied flags across every installed
-    # Roblox version directory so stale files can never linger in the active version.
-    custom_path = cfg["custom_fflags"]
-    if custom_path:
-        ver_dir = ClientSettingsPatcher.get_active_version_dir()
-        if ver_dir:
-            _, msg = ClientSettingsPatcher.apply_settings(ver_dir, custom_json_path=custom_path)
-            app._append_log(msg)
-    else:
-        for ver_dir in ClientSettingsPatcher.find_roblox_version_dirs():
-            if os.path.isfile(ClientSettingsPatcher.get_settings_path(ver_dir)):
-                _, msg = ClientSettingsPatcher.apply_settings(ver_dir, custom_json_path="")
-                app._append_log(msg)
+
+def run_post_launch_tasks(app, opts: dict, check_stop: bool = False):
+    """
+    Post-launch passes shared by manual batch launch and Auto-Relaunch Watcher:
+    minimize at 5s + 10s so slower-loading windows still get minimized, and trim RAM
+    once at 15s (after DirectX/assets initialize) so EmptyWorkingSet avoids boot freezes.
+    """
+    do_min = bool(opts.get("auto_min"))
+    do_trim = bool(opts.get("auto_trim"))
+    if not (do_min or do_trim):
+        return []
+    total_post_secs = 15 if do_trim else 10
+    for elapsed_sec in range(1, total_post_secs + 1):
+        if check_stop and app.stop_flag:
+            return []
+        time.sleep(1)
+        if do_min and elapsed_sec in (5, 10):
+            app.win_utils.minimize_all_roblox()
+        if do_trim and elapsed_sec == 15:
+            app.win_utils.trim_ram_roblox()
+    actions = []
+    if do_min:
+        actions.append("Auto-Minimized")
+    if do_trim:
+        actions.append("Auto-Trimmed RAM")
+    return actions
 
 
 def launch_single_account(
@@ -106,11 +128,10 @@ def launch_single_account(
         existing_pids = app.win_utils.find_roblox_pids_for_account(
             tracked_pids=acc.get("_pids") or [],
             tracker_id=acc.get("_tracker_id") or "",
-            username=uname,
             user_id=uid,
         )
         if existing_pids:
-            closed = app.win_utils.close_roblox_pids_graceful(existing_pids, wait_sec=0.8)
+            closed = app.win_utils.close_roblox_pids_graceful(existing_pids)
             if closed:
                 acc["_pids"] = []
                 app._append_log(f"{log_prefix}Closed previous instance for {uname} (PID: {', '.join(map(str, closed))})")
@@ -152,8 +173,11 @@ def launch_single_account(
 
     t_start = time.time()
     new_pids = set()
+    unowned_before = before_pids - other_owned_pids
+    tick = 0
     while time.time() - t_start < 5.0 and not app.stop_flag:
         time.sleep(0.25)
+        tick += 1
         diff = (set(app.win_utils._enum_roblox_pids()) - before_pids) - other_owned_pids
         if diff:
             # Prefer PIDs whose command line explicitly matches this launch's browserTrackerId
@@ -163,6 +187,17 @@ def launch_single_account(
             }
             new_pids = tracker_hits or diff
             break
+        # Only check for warm-start handoff when an unowned pre-existing Roblox process
+        # (e.g. `--launch-to-tray`) existed before launch; never scan already-owned clients.
+        if tracker_id and unowned_before and (tick % 2 == 0):
+            warm_hits = set(
+                app.win_utils.find_roblox_pids_for_account(
+                    tracked_pids=[], tracker_id=tracker_id, user_id="", exclude_pids=other_owned_pids
+                )
+            ) - other_owned_pids
+            if warm_hits:
+                new_pids = warm_hits
+                break
     elapsed = time.time() - t_start
     acc["_pids"] = sorted(new_pids)
     acc["_status"] = "Launched ✓"

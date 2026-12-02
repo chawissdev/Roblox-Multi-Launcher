@@ -17,7 +17,6 @@ THEME = {
     "fg_dim": "#94a3b8",
     "fg_muted": "#64748b",
     "blue": "#2563eb",
-    "blue_soft": "#1d4ed8",
     "sky": "#38bdf8",
     "green": "#16a34a",
     "green_dark": "#15803d",
@@ -28,12 +27,11 @@ THEME = {
     "teal": "#0f766e",
     "purple": "#6d28d9",
     "purple_fg": "#c4b5fd",
-    "amber": "#d97706",
     "amber_fg": "#fbbf24",
     "status_bg": "#0c0e13",
 }
 
-WINDOW_NORMAL_SIZE = (700, 440)
-WINDOW_NORMAL_MIN = (580, 360)
+WINDOW_NORMAL_SIZE = (660, 440)
+WINDOW_NORMAL_MIN = (560, 360)
 WINDOW_MINI_SIZE = (380, 320)
 WINDOW_MINI_MIN = (320, 240)

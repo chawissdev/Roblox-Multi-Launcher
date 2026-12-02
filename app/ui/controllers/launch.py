@@ -6,7 +6,13 @@ from tkinter import messagebox
 
 from app.config import THEME
 from app.core.roblox_api import RobloxAPI
-from app.services.launcher_service import launch_single_account, prepare_launch_environment, snapshot_launch_options
+from app.services.launcher_service import (
+    launch_single_account,
+    prepare_launch_environment,
+    run_post_launch_tasks,
+    snapshot_launch_options,
+)
+from app.system.win_utils import scan_session
 
 
 class LaunchMixin:
@@ -63,48 +69,50 @@ class LaunchMixin:
         closed_names = []
         not_found_names = []
 
-        for idx in sel:
-            acc = self.accounts[idx]
-            uname = acc.get("username", "Unknown")
-            uid = str(acc.get("user_id") or "")
-            tracker_id = acc.get("_tracker_id") or ""
-            tracked_pids = acc.get("_pids") or []
+        with scan_session(self.win_utils):
+            for idx in sel:
+                acc = self.accounts[idx]
+                uname = acc.get("username", "Unknown")
+                uid = str(acc.get("user_id") or "")
+                tracker_id = acc.get("_tracker_id") or ""
+                tracked_pids = acc.get("_pids") or []
 
-            candidate_pids = self.win_utils.find_roblox_pids_for_account(
-                tracked_pids=tracked_pids,
-                tracker_id=tracker_id,
-                username=uname,
-                user_id=uid,
-            )
+                candidate_pids = self.win_utils.find_roblox_pids_for_account(
+                    tracked_pids=tracked_pids,
+                    tracker_id=tracker_id,
+                    user_id=uid,
+                )
 
-            if not candidate_pids and not uid and acc.get("cookie"):
-                try:
-                    info = RobloxAPI.get_authenticated_user(acc["cookie"])
-                    uid = str(info.get("id") or "")
-                    if uid:
-                        acc["user_id"] = uid
-                        self._save_accounts()
-                        candidate_pids = self.win_utils.find_roblox_pids_for_account(
-                            tracked_pids=tracked_pids,
-                            tracker_id=tracker_id,
-                            username=uname,
-                            user_id=uid,
-                        )
-                except Exception:
-                    pass
+                if not candidate_pids and not uid and acc.get("cookie"):
+                    try:
+                        info = RobloxAPI.get_authenticated_user(acc["cookie"])
+                        uid = str(info.get("id") or "")
+                        if uid:
+                            acc["user_id"] = uid
+                            self._save_accounts()
+                            candidate_pids = self.win_utils.find_roblox_pids_for_account(
+                                tracked_pids=tracked_pids,
+                                tracker_id=tracker_id,
+                                user_id=uid,
+                            )
+                    except Exception:
+                        pass
 
-            if candidate_pids:
-                closed = self.win_utils.close_roblox_pids_graceful(candidate_pids, wait_sec=0.8)
-                if closed:
-                    total_closed += len(closed)
-                    closed_names.append(uname)
-                    acc["_pids"] = []
-                    acc["_was_launched"] = False
-                    acc["_status"] = "Closed"
+                if candidate_pids:
+                    closed = self.win_utils.close_roblox_pids_graceful(candidate_pids, cleanup_tray=False)
+                    if closed:
+                        total_closed += len(closed)
+                        closed_names.append(uname)
+                        acc["_pids"] = []
+                        acc["_was_launched"] = False
+                        acc["_status"] = "Closed"
+                    else:
+                        not_found_names.append(uname)
                 else:
                     not_found_names.append(uname)
-            else:
-                not_found_names.append(uname)
+
+        if total_closed > 0:
+            self.win_utils.cleanup_idle_tray_roblox()
 
         self._refresh_table()
         if total_closed > 0:
@@ -192,21 +200,8 @@ class LaunchMixin:
                         if opts["auto_min"]:
                             self.win_utils.minimize_all_roblox()
 
-                # Post-launch passes: minimize at 5s + 10s so slower-loading windows still get
-                # minimized, and only trim RAM once at 15s (after clients finish initializing
-                # DirectX/assets) so EmptyWorkingSet doesn't trigger page-fault freezes on boot.
-                do_min = opts["auto_min"]
-                do_trim = opts["auto_trim"]
-                if (do_min or do_trim) and not self.stop_flag:
-                    total_post_secs = 15 if do_trim else 10
-                    for elapsed_sec in range(1, total_post_secs + 1):
-                        if self.stop_flag:
-                            break
-                        time.sleep(1)
-                        if do_min and elapsed_sec in (5, 10):
-                            self.win_utils.minimize_all_roblox()
-                        if do_trim and elapsed_sec == 15:
-                            self.win_utils.trim_ram_roblox()
+                if not self.stop_flag:
+                    run_post_launch_tasks(self, opts, check_stop=True)
 
                 self.is_launching = False
                 self.after(0, lambda: self._set_launch_button_state(False))

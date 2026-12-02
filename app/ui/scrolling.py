@@ -57,9 +57,79 @@ def _on_wheel(event):
         pass
 
 
-def register_wheel_scroll(canvas, content):
-    """Make the mouse wheel scroll `canvas` whenever the pointer is anywhere over it."""
+def update_clamped_scrollregion(canvas, content):
+    """
+    Keep `canvas` scrollregion at least as tall as the visible viewport and snap to the
+    top whenever `content` fits without overflowing. Prevents Tkinter's Canvas from
+    scrolling into negative Y and avoids redundant redraws during window resize.
+    """
+    try:
+        cw = max(1, canvas.winfo_width())
+        ch = max(1, canvas.winfo_height())
+        rw = max(cw, content.winfo_reqwidth())
+        rh = content.winfo_reqheight()
+        region = (0, 0, rw, max(ch, rh))
+        if getattr(canvas, "_last_scrollregion", None) != region:
+            canvas._last_scrollregion = region
+            canvas.configure(scrollregion=region)
+        if rh <= ch:
+            yv = canvas.yview() if hasattr(canvas, "yview") else None
+            if not yv or yv[0] != 0.0:
+                canvas.yview_moveto(0.0)
+    except tk.TclError:
+        pass
+
+
+def schedule_clamped_scrollregion(canvas, content):
+    """Coalesce rapid <Configure> bursts (e.g. window resize) into a single idle update."""
+    if getattr(canvas, "_scroll_update_pending", False):
+        return
+    canvas._scroll_update_pending = True
+
+    def _run():
+        canvas._scroll_update_pending = False
+        update_clamped_scrollregion(canvas, content)
+
+    try:
+        canvas.after_idle(_run)
+    except tk.TclError:
+        canvas._scroll_update_pending = False
+
+
+def make_clamped_yview(canvas, content):
+    """Return a scrollbar command that never scrolls when `content` fits inside `canvas`."""
+    def _yview(*args):
+        try:
+            if content.winfo_reqheight() <= canvas.winfo_height():
+                yv = canvas.yview() if hasattr(canvas, "yview") else None
+                if not yv or yv[0] != 0.0:
+                    canvas.yview_moveto(0.0)
+                return
+            canvas.yview(*args)
+        except tk.TclError:
+            pass
+
+    return _yview
+
+
+def register_wheel_scroll(canvas, content, scrollbar=None):
+    """Make the mouse wheel scroll `canvas` cleanly from anywhere over it (including its scrollbar)."""
     _REGISTRY[canvas] = content
+    if scrollbar is not None:
+        scrollbar.configure(command=make_clamped_yview(canvas, content))
+        # Intercept wheel events on the scrollbar itself so Tk's built-in TScrollbar
+        # binding never scrolls a non-overflowing canvas into negative Y.
+        def _on_sb_wheel(event):
+            try:
+                if content.winfo_reqheight() > canvas.winfo_height():
+                    canvas.yview_scroll(wheel_steps(event.delta), "units")
+                elif canvas.yview()[0] != 0.0:
+                    canvas.yview_moveto(0.0)
+            except tk.TclError:
+                pass
+            return "break"
+
+        scrollbar.bind("<MouseWheel>", _on_sb_wheel)
     if canvas.tk not in _INSTALLED:
         canvas.bind_all("<MouseWheel>", _on_wheel, add="+")
         _INSTALLED.add(canvas.tk)
@@ -69,13 +139,22 @@ def register_wheel_scroll(canvas, content):
 def make_scroll_area(parent, bg: str):
     """Vertical scroll area filling `parent`; returns (canvas, inner_frame) to pack content into."""
     canvas = tk.Canvas(parent, bg=bg, highlightthickness=0, borderwidth=0)
-    scroll = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview, style="Minimal.Vertical.TScrollbar")
+    scroll = ttk.Scrollbar(parent, orient="vertical", style="Minimal.Vertical.TScrollbar")
     inner = tk.Frame(canvas, bg=bg)
     win = canvas.create_window((0, 0), window=inner, anchor="nw")
     canvas.configure(yscrollcommand=scroll.set)
     canvas.pack(side="left", fill="both", expand=True)
     scroll.pack(side="right", fill="y")
-    inner.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
-    canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win, width=e.width))
-    register_wheel_scroll(canvas, inner)
+    inner.bind("<Configure>", lambda _e: schedule_clamped_scrollregion(canvas, inner))
+
+    last_w = [0]
+
+    def _on_canvas_cfg(e):
+        if e.width != last_w[0]:
+            last_w[0] = e.width
+            canvas.itemconfigure(win, width=e.width)
+        schedule_clamped_scrollregion(canvas, inner)
+
+    canvas.bind("<Configure>", _on_canvas_cfg)
+    register_wheel_scroll(canvas, inner, scrollbar=scroll)
     return canvas, inner
