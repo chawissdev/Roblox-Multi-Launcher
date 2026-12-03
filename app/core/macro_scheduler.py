@@ -27,15 +27,15 @@ class MacroScheduler:
             lambda ts: datetime.datetime.fromtimestamp(ts)
         )
         self._interval_anchor: dict[str, float] = {}
-        self._daily_done_date: dict[str, str] = {}
+        self._daily_done_key: dict[str, tuple[str, str]] = {}
 
     def reset(self, macro_id: str | None = None) -> None:
         if macro_id is None:
             self._interval_anchor.clear()
-            self._daily_done_date.clear()
+            self._daily_done_key.clear()
         else:
             self._interval_anchor.pop(macro_id, None)
-            self._daily_done_date.pop(macro_id, None)
+            self._daily_done_key.pop(macro_id, None)
 
     def arm(self, macros: Iterable[Macro], now: float) -> None:
         """Initialize interval anchors at `now` so interval macros wait one full period first."""
@@ -83,9 +83,10 @@ class MacroScheduler:
             elif sched.mode == "daily":
                 hh_s, mm_s = sched.daily_time.split(":")
                 target_hh, target_mm = int(hh_s), int(mm_s)
+                done_key = (today_str, sched.daily_time)
                 if local_dt.hour == target_hh and local_dt.minute == target_mm:
-                    if self._daily_done_date.get(m.id) != today_str:
-                        self._daily_done_date[m.id] = today_str
+                    if self._daily_done_key.get(m.id) != done_key:
+                        self._daily_done_key[m.id] = done_key
                         if m.id not in running:
                             triggered.append(m)
 
@@ -93,9 +94,9 @@ class MacroScheduler:
         for stale in list(self._interval_anchor.keys()):
             if stale not in active_ids:
                 del self._interval_anchor[stale]
-        for stale in list(self._daily_done_date.keys()):
+        for stale in list(self._daily_done_key.keys()):
             if stale not in active_ids:
-                del self._daily_done_date[stale]
+                del self._daily_done_key[stale]
 
         return triggered
 
@@ -116,7 +117,7 @@ class MacroScheduler:
             today_str = local_dt.strftime("%Y-%m-%d")
             hh_s, mm_s = sched.daily_time.split(":")
             cand = local_dt.replace(hour=int(hh_s), minute=int(mm_s), second=0, microsecond=0)
-            if cand <= local_dt or self._daily_done_date.get(macro.id) == today_str:
+            if cand <= local_dt or self._daily_done_key.get(macro.id) == (today_str, sched.daily_time):
                 cand = cand + datetime.timedelta(days=1)
             return cand.timestamp()
         return None

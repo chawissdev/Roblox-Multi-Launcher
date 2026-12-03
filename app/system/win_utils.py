@@ -216,6 +216,8 @@ class WindowsUtils:
         self.user32.ShowWindow.restype = wintypes.BOOL
         self.user32.GetCursorPos.argtypes = [ctypes.POINTER(_POINT)]
         self.user32.GetCursorPos.restype = wintypes.BOOL
+        self.user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+        self.user32.SetCursorPos.restype = wintypes.BOOL
         self.user32.MonitorFromPoint.argtypes = [_POINT, wintypes.DWORD]
         self.user32.MonitorFromPoint.restype = wintypes.HMONITOR
         self.user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(_MONITORINFO)]

@@ -29,14 +29,17 @@ from app.core.macro_model import (
 from app.system.bg_input import BackgroundInput, ForegroundInput
 
 
+MACRO_DEBUG_LOGGER_NAME = "rml.macro_debug"
+
+
 def create_macro_debug_logger(log_path: str | None, enabled: bool) -> logging.Logger:
-    """Create an isolated file logger for `<data_dir>/macro_debug.log` (no global root pollution)."""
-    name = f"rml.macro_debug.{id(log_path)}.{time.monotonic_ns()}"
-    log = logging.getLogger(name)
+    """Configure a single reused file logger for `<data_dir>/macro_debug.log` (L6)."""
+    log = logging.getLogger(MACRO_DEBUG_LOGGER_NAME)
     log.setLevel(logging.DEBUG if enabled else logging.CRITICAL + 10)
     log.propagate = False
     for h in list(log.handlers):
         try:
+            h.flush()
             h.close()
         except Exception:
             pass
@@ -143,6 +146,7 @@ class _WindowHeldState:
 class _MacroRunHandle:
     macro_id: str
     macro_name: str
+    delivery_mode: str
     stop_event: threading.Event
     threads: list[threading.Thread] = field(default_factory=list)
     held_states: list[_WindowHeldState] = field(default_factory=list)
@@ -259,7 +263,8 @@ class MacroEngine:
             for hwnd, _ in windows:
                 if int(hwnd) == fg:
                     return [int(hwnd)]
-            return [int(windows[0][0])]
+            # Do not silently fall back to an unrelated background Roblox window (L7)
+            return []
 
         accs = accounts or []
         wanted_pids: set[int] = set()
@@ -314,15 +319,34 @@ class MacroEngine:
         jump_map = build_loop_jump_map(macro.steps)
 
         with self._lock:
+            # Prune finished runs first
+            for mid, h in list(self._runs.items()):
+                if not any(t.is_alive() for t in h.threads):
+                    del self._runs[mid]
+
             existing = self._runs.get(macro.id)
             if existing and any(t.is_alive() for t in existing.threads):
                 return False, f"Macro '{macro.name}' is already running."
 
-            stop_event = threading.Event()
-            handle = _MacroRunHandle(macro_id=macro.id, macro_name=macro.name, stop_event=stop_event)
+            # Refuse a second concurrent Foreground macro instead of blocking silently forever (M2)
+            if macro.delivery_mode == "foreground":
+                for other in self._runs.values():
+                    if other.delivery_mode == "foreground" and any(t.is_alive() for t in other.threads):
+                        return (
+                            False,
+                            f"Foreground macro '{other.macro_name}' is already running. Stop it first.",
+                        )
 
-            if macro.delivery_mode == "foreground" and len(hwnds) > 1:
-                # Sequence foreground windows cleanly on a single worker thread so focus doesn't thrash
+            stop_event = threading.Event()
+            handle = _MacroRunHandle(
+                macro_id=macro.id,
+                macro_name=macro.name,
+                delivery_mode=macro.delivery_mode,
+                stop_event=stop_event,
+            )
+
+            if macro.delivery_mode == "foreground":
+                # Round-robin one iteration per window per turn so no window starves (H4)
                 t = threading.Thread(
                     target=self._run_foreground_group,
                     args=(macro, hwnds, jump_map, handle),
@@ -425,13 +449,75 @@ class MacroEngine:
         jump_map: dict[int, int],
         handle: _MacroRunHandle,
     ) -> None:
+        """Round-robin foreground execution: one iteration per window per turn (H4)."""
+        backend = self._make_backend("foreground")
+        log = self._logger if self._debug_enabled else None
+        alive_hwnds = list(hwnds)
+        held_map: dict[int, _WindowHeldState] = {}
+        for h in alive_hwnds:
+            hs = _WindowHeldState(backend=backend, hwnd=h)
+            held_map[h] = hs
+            handle.held_states.append(hs)
+
+        if macro.loop_mode == "once":
+            max_loops: int | None = 1
+        elif macro.loop_mode == "count":
+            max_loops = macro.loop_count
+        else:
+            max_loops = None
+
         try:
-            for hwnd in hwnds:
-                if handle.stop_event.is_set():
+            loop_idx = 0
+            while not handle.stop_event.is_set() and alive_hwnds:
+                if max_loops is not None and loop_idx >= max_loops:
                     break
-                with self._fg_lock:
-                    self._execute_for_hwnd(macro, hwnd, jump_map, handle)
+                loop_idx += 1
+                slept_in_round = False
+                still_alive: list[int] = []
+
+                for hwnd in alive_hwnds:
+                    if handle.stop_event.is_set():
+                        break
+                    if not backend.is_window(hwnd):
+                        self._emit("window_closed", macro.id, hwnd=hwnd)
+                        continue
+
+                    held = held_map[hwnd]
+                    self._emit("progress", macro.id, hwnd=hwnd, loop=loop_idx, step=0)
+                    try:
+                        with self._fg_lock:
+                            with backend.session(hwnd):
+                                slept = self._run_steps_once(
+                                    macro, hwnd, backend, held, jump_map, handle.stop_event, loop_idx
+                                )
+                                slept_in_round = slept_in_round or slept
+                    except Exception as exc:
+                        if log:
+                            log.exception("Macro '%s' failed on hwnd=%s", macro.name, hwnd)
+                        self._emit("error", macro.id, hwnd=hwnd, error=str(exc))
+                        return
+                    finally:
+                        held.release_all(log)
+
+                    if backend.is_window(hwnd):
+                        still_alive.append(hwnd)
+                    else:
+                        self._emit("window_closed", macro.id, hwnd=hwnd)
+
+                alive_hwnds = still_alive
+                if handle.stop_event.is_set() or not alive_hwnds:
+                    break
+
+                has_next = max_loops is None or loop_idx < max_loops
+                if has_next:
+                    delay_s = self._compute_wait_sec(macro.loop_delay_ms, macro.loop_jitter_ms, macro.speed)
+                    if max_loops is None and not slept_in_round and delay_s <= 0:
+                        delay_s = self.min_infinite_loop_ms / 1000.0
+                    if delay_s > 0:
+                        self._sleep(handle.stop_event, delay_s)
         finally:
+            for hs in held_map.values():
+                hs.release_all(log)
             self._finalize_thread(handle)
 
     def _run_window_worker(
@@ -536,7 +622,14 @@ class MacroEngine:
         coord_mode = macro.coord_mode
         log = self._logger if self._debug_enabled else None
         loop_counters: dict[int, int] = {}
+        loop_slept: dict[int, bool] = {}
         slept_any = False
+
+        def _mark_slept() -> None:
+            nonlocal slept_any
+            slept_any = True
+            for k in loop_slept:
+                loop_slept[k] = True
 
         pc = 0
         while pc < len(steps) and not stop_event.is_set():
@@ -556,6 +649,7 @@ class MacroEngine:
                     pc = jump_map[pc] + 1
                     continue
                 loop_counters[pc] = count
+                loop_slept[pc] = False
                 pc += 1
                 continue
 
@@ -563,17 +657,23 @@ class MacroEngine:
                 start_pc = jump_map[pc]
                 rem = loop_counters.get(start_pc, 1) - 1
                 if rem > 0:
+                    # Guard zero-delay inner loops from spinning CPU / flooding queues (L4)
+                    if not loop_slept.get(start_pc, False):
+                        slept_any = True
+                        self._sleep(stop_event, self.min_infinite_loop_ms / 1000.0)
                     loop_counters[start_pc] = rem
+                    loop_slept[start_pc] = False
                     pc = start_pc + 1
                 else:
                     loop_counters.pop(start_pc, None)
+                    loop_slept.pop(start_pc, None)
                     pc += 1
                 continue
 
             if t == "wait":
                 wait_s = self._compute_wait_sec(p["ms"], p["jitter_ms"], speed)
                 if wait_s > 0:
-                    slept_any = True
+                    _mark_slept()
                     self._sleep(stop_event, wait_s)
                 pc += 1
                 continue
@@ -599,7 +699,7 @@ class MacroEngine:
                 try:
                     hold_s = self._compute_wait_sec(p["hold_ms"], 0, speed)
                     if hold_s > 0:
-                        slept_any = True
+                        _mark_slept()
                         self._sleep(stop_event, hold_s)
                 finally:
                     held.release_key(vk, log)
@@ -618,7 +718,7 @@ class MacroEngine:
                             pressed.append(vk)
                     hold_s = self._compute_wait_sec(p["hold_ms"], 0, speed)
                     if hold_s > 0 and not stop_event.is_set():
-                        slept_any = True
+                        _mark_slept()
                         self._sleep(stop_event, hold_s)
                 finally:
                     for vk in reversed(pressed):
@@ -629,7 +729,7 @@ class MacroEngine:
             if t == "type_text":
                 interval_ms = max(0, int(round(p["interval_ms"] / max(0.5, speed))))
                 if interval_ms > 0 and len(p["text"]) > 1:
-                    slept_any = True
+                    _mark_slept()
                 backend.type_text(
                     hwnd,
                     p["text"],
@@ -685,7 +785,7 @@ class MacroEngine:
                         if c_idx + 1 < clicks and not stop_event.is_set():
                             gap_s = self._compute_wait_sec(35, 0, speed)
                             if gap_s > 0:
-                                slept_any = True
+                                _mark_slept()
                                 self._sleep(stop_event, gap_s)
                 pc += 1
                 continue

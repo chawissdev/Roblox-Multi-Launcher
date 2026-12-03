@@ -35,7 +35,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--list", action="store_true", help="List visible Roblox windows and exit.")
     p.add_argument("--hwnd", type=int, default=0, help="Target Roblox HWND.")
     p.add_argument("--first", action="store_true", help="Use the first visible Roblox window.")
-    p.add_argument("--mode", choices=("bg", "fg"), default="bg", help="Delivery mode (default: bg).")
+    p.add_argument(
+        "--mode",
+        choices=("fg", "bg"),
+        default="fg",
+        help="Delivery mode: fg=Foreground SendInput (recommended for Roblox), bg=Background PostMessageW (experimental).",
+    )
     p.add_argument("--key", type=str, default="", help="Key name to press & release (e.g. W, Space, Esc).")
     p.add_argument("--hold-ms", type=int, default=80, help="Hold duration in ms for --key / --click.")
     p.add_argument("--char", type=str, default="", help="Single char / short text via WM_CHAR or Unicode.")

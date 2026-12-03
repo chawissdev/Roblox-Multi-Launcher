@@ -55,6 +55,7 @@ class MacroStorage:
     def __init__(self, file_path: str):
         self.file_path = file_path
         self._blocked_newer_version: int | None = None
+        self._blocked_corrupt_reason: str | None = None
 
     def exists(self) -> bool:
         return os.path.exists(self.file_path)
@@ -92,6 +93,7 @@ class MacroStorage:
         - Invalid macro / unknown step type -> raises ValueError without silently dropping.
         """
         self._blocked_newer_version = None
+        self._blocked_corrupt_reason = None
         if not os.path.exists(self.file_path):
             return [], dict(DEFAULT_MACRO_SETTINGS)
 
@@ -100,24 +102,23 @@ class MacroStorage:
                 raw = json.load(f)
         except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             bak = self._backup_corrupt_file()
-            raise CorruptMacroFileError(
-                f"Corrupt macros file backed up to {bak}: {exc}", backup_path=bak
-            ) from exc
+            self._blocked_corrupt_reason = f"Corrupt macros file backed up to {bak}: {exc}"
+            raise CorruptMacroFileError(self._blocked_corrupt_reason, backup_path=bak) from exc
 
         if not isinstance(raw, dict):
             bak = self._backup_corrupt_file()
-            raise CorruptMacroFileError(
-                f"Invalid macros file root (expected JSON object); backed up to {bak}.",
-                backup_path=bak,
+            self._blocked_corrupt_reason = (
+                f"Invalid macros file root (expected JSON object); backed up to {bak}."
             )
+            raise CorruptMacroFileError(self._blocked_corrupt_reason, backup_path=bak)
 
         version = raw.get("version", 1)
         if not isinstance(version, int) or isinstance(version, bool) or version < 1:
             bak = self._backup_corrupt_file()
-            raise CorruptMacroFileError(
-                f"Invalid macros schema version {version!r}; backed up to {bak}.",
-                backup_path=bak,
+            self._blocked_corrupt_reason = (
+                f"Invalid macros schema version {version!r}; backed up to {bak}."
             )
+            raise CorruptMacroFileError(self._blocked_corrupt_reason, backup_path=bak)
         if version > SCHEMA_VERSION:
             self._blocked_newer_version = version
             raise SchemaVersionError(
@@ -127,13 +128,29 @@ class MacroStorage:
         macros_raw = raw.get("macros", [])
         if not isinstance(macros_raw, list):
             bak = self._backup_corrupt_file()
-            raise CorruptMacroFileError(
-                f"Invalid 'macros' list in file; backed up to {bak}.",
-                backup_path=bak,
-            )
+            self._blocked_corrupt_reason = f"Invalid 'macros' list in file; backed up to {bak}."
+            raise CorruptMacroFileError(self._blocked_corrupt_reason, backup_path=bak)
 
-        macros = [Macro.from_dict(item) for item in macros_raw]
-        settings = _normalize_settings(raw.get("settings"))
+        try:
+            macros = [Macro.from_dict(item) for item in macros_raw]
+            settings = _normalize_settings(raw.get("settings"))
+        except ValueError as exc:
+            bak = self._backup_corrupt_file()
+            self._blocked_corrupt_reason = (
+                f"Invalid macro data ({exc}); original backed up to {bak}."
+            )
+            raise CorruptMacroFileError(self._blocked_corrupt_reason, backup_path=bak) from exc
+
+        # Deduplicate macro IDs so engine & scheduler keys never collide (L3)
+        seen_ids: set[str] = set()
+        for m in macros:
+            if m.id in seen_ids:
+                new_id = uuid.uuid4().hex[:12]
+                while new_id in seen_ids:
+                    new_id = uuid.uuid4().hex[:12]
+                m.id = new_id
+            seen_ids.add(m.id)
+
         return macros, settings
 
     def save(self, macros: list[Macro], settings: dict[str, Any] | None = None) -> None:
@@ -145,6 +162,10 @@ class MacroStorage:
             ver = self._blocked_newer_version or disk_ver
             raise SchemaVersionError(
                 f"Refusing to overwrite macros.json with newer schema version {ver}."
+            )
+        if self._blocked_corrupt_reason is not None:
+            raise CorruptMacroFileError(
+                f"Refusing to overwrite unrecovered macros.json: {self._blocked_corrupt_reason}"
             )
 
         payload = {

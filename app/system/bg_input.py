@@ -78,55 +78,17 @@ _SENDINPUT_MOUSE_FLAGS = {
 
 
 if sys.platform == "win32":
-    class _POINT(ctypes.Structure):
-        _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
-
-    class _RECT(ctypes.Structure):
-        _fields_ = [
-            ("left", wintypes.LONG),
-            ("top", wintypes.LONG),
-            ("right", wintypes.LONG),
-            ("bottom", wintypes.LONG),
-        ]
-
-    class _MOUSEINPUT(ctypes.Structure):
-        _fields_ = [
-            ("dx", wintypes.LONG),
-            ("dy", wintypes.LONG),
-            ("mouseData", wintypes.DWORD),
-            ("dwFlags", wintypes.DWORD),
-            ("time", wintypes.DWORD),
-            ("dwExtraInfo", ctypes.c_size_t),
-        ]
-
-    class _KEYBDINPUT(ctypes.Structure):
-        _fields_ = [
-            ("wVk", wintypes.WORD),
-            ("wScan", wintypes.WORD),
-            ("dwFlags", wintypes.DWORD),
-            ("time", wintypes.DWORD),
-            ("dwExtraInfo", ctypes.c_size_t),
-        ]
-
-    class _HARDWAREINPUT(ctypes.Structure):
-        _fields_ = [
-            ("uMsg", wintypes.DWORD),
-            ("wParamL", wintypes.WORD),
-            ("wParamH", wintypes.WORD),
-        ]
-
-    class _INPUT_UNION(ctypes.Union):
-        _fields_ = [
-            ("mi", _MOUSEINPUT),
-            ("ki", _KEYBDINPUT),
-            ("hi", _HARDWAREINPUT),
-        ]
-
-    class _INPUT(ctypes.Structure):
-        _fields_ = [
-            ("type", wintypes.DWORD),
-            ("u", _INPUT_UNION),
-        ]
+    # Reuse the exact Structure types declared on win_utils.user32.*.argtypes
+    # to avoid ctypes.ArgumentError when passing instances to win_utils.user32 (H1).
+    from app.system.win_utils import (
+        _HARDWAREINPUT,
+        _INPUT,
+        _INPUT_UNION,
+        _KEYBDINPUT,
+        _MOUSEINPUT,
+        _POINT,
+        _RECT,
+    )
 
 
 @contextlib.contextmanager
@@ -152,9 +114,10 @@ def per_monitor_dpi_v2(user32=None):
     prev = None
     try:
         prev = fn(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
-        yield bool(prev)
     except Exception:
-        yield False
+        prev = None
+    try:
+        yield bool(prev)
     finally:
         if prev:
             try:
@@ -228,7 +191,10 @@ def resolve_client_point(
     if width <= 0 or height <= 0:
         return None
     if coord_mode == "pixel":
-        return (int(x), int(y))
+        # Clamp pixel coordinates to client area so FG SendInput never clicks outside target (M5)
+        px = max(0, min(width - 1, int(x)))
+        py = max(0, min(height - 1, int(y)))
+        return (px, py)
     ux = clamp_unit(rx)
     uy = clamp_unit(ry)
     px = int(round(ux * max(0, width - 1)))
@@ -449,13 +415,22 @@ class ForegroundInput:
 
     @contextlib.contextmanager
     def session(self, hwnd: int):
-        """Focus target window (un-minimizing if needed) and restore state on exit."""
+        """Focus target window (un-minimizing if needed) and restore focus, cursor, and minimize state on exit."""
         if sys.platform != "win32" or self.user32 is None or not self.is_window(hwnd):
             yield {"hwnd": hwnd, "mode": self.mode, "focused": False, "was_minimized": False}
             return
 
         prev_fg = self.user32.GetForegroundWindow()
         was_min = bool(self.user32.IsIconic(hwnd))
+        prev_cursor = None
+        try:
+            with per_monitor_dpi_v2(self.user32):
+                pt = _POINT()
+                if self.user32.GetCursorPos(ctypes.byref(pt)):
+                    prev_cursor = (int(pt.x), int(pt.y))
+        except Exception:
+            prev_cursor = None
+
         focused = False
         try:
             if was_min:
@@ -472,6 +447,12 @@ class ForegroundInput:
                 self._log("fg focus refused/pending for hwnd=%s", hwnd)
             yield {"hwnd": hwnd, "mode": self.mode, "focused": focused, "was_minimized": was_min}
         finally:
+            if prev_cursor is not None:
+                try:
+                    with per_monitor_dpi_v2(self.user32):
+                        self.user32.SetCursorPos(prev_cursor[0], prev_cursor[1])
+                except Exception:
+                    pass
             try:
                 if was_min and self.user32.IsWindow(hwnd):
                     self.user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE

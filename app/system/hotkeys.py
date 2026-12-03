@@ -93,6 +93,15 @@ class GlobalHotkeyManager:
             if not (self._thread and self._thread.is_alive() and self._thread_id):
                 self.bindings = normalized
                 return (list(self.registered_ids), list(self.failed_ids))
+            # If called from inside a hotkey callback (same thread as listener), apply inline (L1)
+            if threading.current_thread() is self._thread:
+                u32 = self.win_utils.user32
+                self._unregister_all(u32, self.registered_ids)
+                self.bindings = normalized
+                reg, failed = self._register_all(u32)
+                self.registered_ids = reg
+                self.failed_ids = failed
+                return (list(self.registered_ids), list(self.failed_ids))
             self._pending_bindings = normalized
             self._reload_done.clear()
             posted = self.win_utils.user32.PostThreadMessageW(
@@ -160,21 +169,24 @@ class GlobalHotkeyManager:
                     new_map = self._pending_bindings
                     self._pending_bindings = None
                     if new_map is not None:
-                        self._unregister_all(u32, reg)
+                        self._unregister_all(u32, self.registered_ids)
                         self.bindings = new_map
                         reg, failed = self._register_all(u32)
                         self.registered_ids = reg
                         self.failed_ids = failed
                     self._reload_done.set()
         finally:
-            self._unregister_all(u32, reg)
+            self._unregister_all(u32, self.registered_ids)
             self._thread_id = None
             self._reload_done.set()
 
     def stop(self):
-        if self._thread and self._thread.is_alive() and self._thread_id:
+        th = self._thread
+        if th and th.is_alive() and self._thread_id:
             self.win_utils.user32.PostThreadMessageW(self._thread_id, self.WM_QUIT, 0, 0)
-            self._thread.join(timeout=1.5)
-        self._thread = None
-        self.registered_ids = []
-        self.failed_ids = []
+            if threading.current_thread() is not th:
+                th.join(timeout=1.5)
+        if threading.current_thread() is not th:
+            self._thread = None
+            self.registered_ids = []
+            self.failed_ids = []

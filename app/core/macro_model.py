@@ -35,6 +35,10 @@ VALID_STEP_TYPES = (
 MIN_SPEED = 0.5
 MAX_SPEED = 4.0
 MIN_INTERVAL_SEC = 5
+MAX_INTERVAL_SEC = 7 * 24 * 60 * 60  # 7 days
+MAX_DELAY_MS = 24 * 60 * 60 * 1000   # 24 hours
+MAX_LOOP_COUNT = 100_000
+MAX_CLICKS = 100
 
 # Win32 RegisterHotKey modifier flags
 MOD_ALT = 0x0001
@@ -247,7 +251,13 @@ def clamp_unit(val: float) -> float:
     return max(0.0, min(1.0, f))
 
 
-def _require_non_neg_int(val: Any, field_name: str, default: int = 0) -> int:
+def _require_non_neg_int(
+    val: Any,
+    field_name: str,
+    default: int = 0,
+    *,
+    max_val: int | None = None,
+) -> int:
     if val is None:
         return default
     if isinstance(val, bool) or not isinstance(val, (int, float)):
@@ -257,6 +267,8 @@ def _require_non_neg_int(val: Any, field_name: str, default: int = 0) -> int:
     iv = int(round(val))
     if iv < 0:
         raise ValueError(f"{field_name} must be >= 0, got {val!r}")
+    if max_val is not None and iv > max_val:
+        raise ValueError(f"{field_name} must be <= {max_val}, got {val!r}")
     return iv
 
 
@@ -304,7 +316,9 @@ class MacroStep:
             vk = vk_from_name(key)
             out: dict[str, Any] = {"key": name_from_vk(vk)}
             if step_type == "key_tap":
-                out["hold_ms"] = _require_non_neg_int(params.get("hold_ms"), "hold_ms", 40)
+                out["hold_ms"] = _require_non_neg_int(
+                    params.get("hold_ms"), "hold_ms", 40, max_val=MAX_DELAY_MS
+                )
             return out
 
         if step_type == "key_combo":
@@ -314,7 +328,9 @@ class MacroStep:
             norm_keys = [name_from_vk(vk_from_name(k)) for k in keys]
             return {
                 "keys": norm_keys,
-                "hold_ms": _require_non_neg_int(params.get("hold_ms"), "hold_ms", 40),
+                "hold_ms": _require_non_neg_int(
+                    params.get("hold_ms"), "hold_ms", 40, max_val=MAX_DELAY_MS
+                ),
             }
 
         if step_type == "type_text":
@@ -323,7 +339,9 @@ class MacroStep:
                 raise ValueError("type_text 'text' must be a string.")
             return {
                 "text": text,
-                "interval_ms": _require_non_neg_int(params.get("interval_ms"), "interval_ms", 20),
+                "interval_ms": _require_non_neg_int(
+                    params.get("interval_ms"), "interval_ms", 20, max_val=MAX_DELAY_MS
+                ),
             }
 
         if step_type in ("mouse_click", "mouse_down", "mouse_up", "mouse_move", "mouse_wheel"):
@@ -339,23 +357,33 @@ class MacroStep:
                     raise ValueError(f"Invalid mouse button: {button!r}")
                 out["button"] = button
             if step_type == "mouse_click":
-                clicks = _require_non_neg_int(params.get("clicks"), "clicks", 1)
+                clicks = _require_non_neg_int(
+                    params.get("clicks"), "clicks", 1, max_val=MAX_CLICKS
+                )
                 if clicks < 1:
                     raise ValueError("mouse_click 'clicks' must be >= 1.")
                 out["clicks"] = clicks
-                out["hold_ms"] = _require_non_neg_int(params.get("hold_ms"), "hold_ms", 40)
+                out["hold_ms"] = _require_non_neg_int(
+                    params.get("hold_ms"), "hold_ms", 40, max_val=MAX_DELAY_MS
+                )
             if step_type == "mouse_wheel":
                 out["delta"] = _require_int(params.get("delta"), "delta", 120)
             return out
 
         if step_type == "wait":
             return {
-                "ms": _require_non_neg_int(params.get("ms"), "ms", 100),
-                "jitter_ms": _require_non_neg_int(params.get("jitter_ms"), "jitter_ms", 0),
+                "ms": _require_non_neg_int(params.get("ms"), "ms", 100, max_val=MAX_DELAY_MS),
+                "jitter_ms": _require_non_neg_int(
+                    params.get("jitter_ms"), "jitter_ms", 0, max_val=MAX_DELAY_MS
+                ),
             }
 
         if step_type == "loop_start":
-            return {"count": _require_non_neg_int(params.get("count"), "count", 1)}
+            return {
+                "count": _require_non_neg_int(
+                    params.get("count"), "count", 1, max_val=MAX_LOOP_COUNT
+                )
+            }
 
         # loop_end
         return {}
@@ -422,7 +450,9 @@ class MacroSchedule:
         self.enabled = bool(self.enabled)
         if self.mode not in VALID_SCHEDULE_MODES:
             raise ValueError(f"Invalid schedule mode: {self.mode!r}")
-        self.interval_sec = _require_non_neg_int(self.interval_sec, "interval_sec", 300)
+        self.interval_sec = _require_non_neg_int(
+            self.interval_sec, "interval_sec", 300, max_val=MAX_INTERVAL_SEC
+        )
         if self.interval_sec < MIN_INTERVAL_SEC:
             raise ValueError(f"interval_sec must be >= {MIN_INTERVAL_SEC}, got {self.interval_sec}")
         self.daily_time = validate_daily_time(self.daily_time)
@@ -486,7 +516,7 @@ class Macro:
     steps: list[MacroStep] = field(default_factory=list)
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     enabled: bool = True
-    delivery_mode: str = "background"
+    delivery_mode: str = "foreground"
     target_scope: str = "all"
     target_accounts: list[str] = field(default_factory=list)
     coord_mode: str = "relative"
@@ -518,9 +548,15 @@ class Macro:
             raise ValueError(f"Invalid coord_mode: {self.coord_mode!r}")
         if self.loop_mode not in VALID_LOOP_MODES:
             raise ValueError(f"Invalid loop_mode: {self.loop_mode!r}")
-        self.loop_count = _require_non_neg_int(self.loop_count, "loop_count", 1)
-        self.loop_delay_ms = _require_non_neg_int(self.loop_delay_ms, "loop_delay_ms", 0)
-        self.loop_jitter_ms = _require_non_neg_int(self.loop_jitter_ms, "loop_jitter_ms", 0)
+        self.loop_count = _require_non_neg_int(
+            self.loop_count, "loop_count", 1, max_val=MAX_LOOP_COUNT
+        )
+        self.loop_delay_ms = _require_non_neg_int(
+            self.loop_delay_ms, "loop_delay_ms", 0, max_val=MAX_DELAY_MS
+        )
+        self.loop_jitter_ms = _require_non_neg_int(
+            self.loop_jitter_ms, "loop_jitter_ms", 0, max_val=MAX_DELAY_MS
+        )
 
         if isinstance(self.speed, bool) or not isinstance(self.speed, (int, float)):
             raise ValueError(f"speed must be a number, got {self.speed!r}")
@@ -576,7 +612,7 @@ class Macro:
             id=data.get("id") or uuid.uuid4().hex[:12],
             name=data.get("name", ""),
             enabled=data.get("enabled", True),
-            delivery_mode=data.get("delivery_mode", "background"),
+            delivery_mode=data.get("delivery_mode", "foreground"),
             target_scope=data.get("target_scope", "all"),
             target_accounts=data.get("target_accounts", []),
             coord_mode=data.get("coord_mode", "relative"),

@@ -62,6 +62,17 @@ LLMHF_LOWER_IL_INJECTED = 0x00000002
 
 GA_ROOT = 2
 
+DEFAULT_IGNORED_HOTKEYS: tuple[str, ...] = (
+    "F4",
+    "F6",
+    "F7",
+    "F8",
+    "F9",
+    "F10",
+    "F11",
+    "Ctrl+Shift+F12",
+)
+
 _MOD_VK_MAP = {
     0x10: MOD_SHIFT,
     0xA0: MOD_SHIFT,
@@ -129,26 +140,36 @@ class RawEventConverter:
         self,
         *,
         record_hotkey: str = "F11",
+        ignored_hotkeys: tuple[str, ...] | list[str] | set[str] | None = DEFAULT_IGNORED_HOTKEYS,
         record_mouse_move: bool = False,
         move_throttle_ms: int = 40,
         min_wait_ms: int = 15,
         screen_to_client_fn: Callable[[int, int, int], tuple[int, int, int, int] | None] | None = None,
+        is_target_foreground_fn: Callable[[int], bool] | None = None,
         target_hwnd: int | None = None,
     ):
         self.record_mouse_move = bool(record_mouse_move)
         self.move_throttle_ms = max(1, int(move_throttle_ms))
         self.min_wait_ms = max(0, int(min_wait_ms))
         self._screen_to_client_fn = screen_to_client_fn
+        self._is_target_foreground_fn = is_target_foreground_fn
         self.target_hwnd = target_hwnd
 
+        # Build set of (mods, vk) hotkeys to suppress during recording (M6)
+        self._ignored_combos: set[tuple[int, int]] = set()
         if record_hotkey:
-            self._filter_mods, self._filter_vk = parse_hotkey(record_hotkey)
-        else:
-            self._filter_mods, self._filter_vk = 0, 0
+            self._ignored_combos.add(parse_hotkey(record_hotkey))
+        for hk in ignored_hotkeys or ():
+            if isinstance(hk, str) and hk.strip():
+                try:
+                    self._ignored_combos.add(parse_hotkey(hk))
+                except ValueError:
+                    pass
 
         self.steps: list[MacroStep] = []
         self._held_mods = 0
-        self._filtered_vk_down = False
+        self._held_vks: set[int] = set()
+        self._filtered_vks_down: set[int] = set()
         self._last_event_ts: float | None = None
         self._last_move_ts: float = 0.0
 
@@ -178,14 +199,27 @@ class RawEventConverter:
             else:
                 self._held_mods &= ~mod_bit
 
-        # Filter out the record start/stop hotkey (both down and up)
-        if self._filter_vk and vk == self._filter_vk:
-            if is_down and (self._held_mods == self._filter_mods):
-                self._filtered_vk_down = True
+        # Suppress all registered / launcher / record / emergency hotkeys (M6)
+        if is_down and (self._held_mods, vk) in self._ignored_combos:
+            self._filtered_vks_down.add(vk)
+            return None
+        if is_up and (vk in self._filtered_vks_down or (self._held_mods, vk) in self._ignored_combos):
+            self._filtered_vks_down.discard(vk)
+            return None
+
+        # Record keys only while target window is foreground (M6); still release already-held keys
+        if self._is_target_foreground_fn is not None and self.target_hwnd:
+            if not self._is_target_foreground_fn(self.target_hwnd):
+                if is_down or vk not in self._held_vks:
+                    return None
+
+        # Collapse OS key auto-repeat on held keys (M3)
+        if is_down:
+            if vk in self._held_vks:
                 return None
-            if is_up and (self._filtered_vk_down or self._held_mods == self._filter_mods):
-                self._filtered_vk_down = False
-                return None
+            self._held_vks.add(vk)
+        else:
+            self._held_vks.discard(vk)
 
         key_name = name_from_vk(vk)
         step = MacroStep("key_down" if is_down else "key_up", {"key": key_name})
@@ -286,6 +320,8 @@ def _setup_hook_winapi():
     u32.IsWindow.restype = wintypes.BOOL
     u32.IsIconic.argtypes = [wintypes.HWND]
     u32.IsIconic.restype = wintypes.BOOL
+    u32.GetForegroundWindow.argtypes = []
+    u32.GetForegroundWindow.restype = wintypes.HWND
     if hasattr(u32, "SetThreadDpiAwarenessContext"):
         u32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
         u32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
@@ -334,11 +370,22 @@ class InputRecorder:
                 return None
             return (int(pt.x), int(pt.y), width, height)
 
+    def _is_target_foreground(self, hwnd: int) -> bool:
+        if sys.platform != "win32" or self._u32 is None or not hwnd:
+            return False
+        fg = self._u32.GetForegroundWindow()
+        if not fg:
+            return False
+        fg_root = self._u32.GetAncestor(fg, GA_ROOT) or fg
+        tgt_root = self._u32.GetAncestor(hwnd, GA_ROOT) or hwnd
+        return int(fg_root) == int(tgt_root)
+
     def start(
         self,
         target_hwnd: int,
         *,
         record_hotkey: str = "F11",
+        ignored_hotkeys: tuple[str, ...] | list[str] | set[str] | None = DEFAULT_IGNORED_HOTKEYS,
         record_mouse_move: bool = False,
         move_throttle_ms: int = 40,
     ) -> bool:
@@ -354,9 +401,11 @@ class InputRecorder:
         self._ready.clear()
         self._converter = RawEventConverter(
             record_hotkey=record_hotkey,
+            ignored_hotkeys=ignored_hotkeys,
             record_mouse_move=record_mouse_move,
             move_throttle_ms=move_throttle_ms,
             screen_to_client_fn=self._map_screen_to_client,
+            is_target_foreground_fn=self._is_target_foreground,
             target_hwnd=int(target_hwnd),
         )
         self._running = True
@@ -502,40 +551,49 @@ def pick_point_once(
                         u32.PostThreadMessageW(tid_box["tid"], WM_QUIT, 0, 0)
                 return u32.CallNextHookEx(None, n_code, w_param, l_param)
 
+            swallowing_up = {"active": False}
+
             def ms_cb(n_code, w_param, l_param):
-                if n_code >= 0 and w_param == WM_LBUTTONDOWN and l_param:
-                    ms = ctypes.cast(l_param, ctypes.POINTER(_MSLLHOOKSTRUCT)).contents
-                    if not (int(ms.flags) & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)):
-                        sx, sy = int(ms.pt.x), int(ms.pt.y)
-                        hwnd = target_hwnd
-                        if not hwnd:
-                            hit = u32.WindowFromPoint(_POINT(sx, sy))
-                            root_hit = u32.GetAncestor(hit, GA_ROOT) if hit else 0
-                            cand = int(root_hit or hit or 0)
-                            if allowed_hwnds is None or cand in allowed_hwnds:
-                                hwnd = cand
-                        if hwnd and u32.IsWindow(hwnd) and not u32.IsIconic(hwnd):
-                            rect = _RECT()
-                            pt = _POINT(sx, sy)
-                            if u32.GetClientRect(hwnd, ctypes.byref(rect)) and u32.ScreenToClient(
-                                hwnd, ctypes.byref(pt)
-                            ):
-                                w = int(rect.right - rect.left)
-                                h = int(rect.bottom - rect.top)
-                                cx, cy = int(pt.x), int(pt.y)
-                                if w > 0 and h > 0 and 0 <= cx < w and 0 <= cy < h:
-                                    rx = clamp_unit(cx / max(1, w - 1) if w > 1 else 0.0)
-                                    ry = clamp_unit(cy / max(1, h - 1) if h > 1 else 0.0)
-                                    result_box["value"] = {
-                                        "hwnd": int(hwnd),
-                                        "x": cx,
-                                        "y": cy,
-                                        "rx": round(rx, 4),
-                                        "ry": round(ry, 4),
-                                        "width": w,
-                                        "height": h,
-                                    }
-                                    u32.PostThreadMessageW(tid_box["tid"], WM_QUIT, 0, 0)
+                if n_code >= 0 and l_param:
+                    if w_param == WM_LBUTTONUP and swallowing_up["active"]:
+                        swallowing_up["active"] = False
+                        u32.PostThreadMessageW(tid_box["tid"], WM_QUIT, 0, 0)
+                        return 1  # Swallow matching LBUTTONUP so target doesn't see click (L5)
+                    if w_param == WM_LBUTTONDOWN and not swallowing_up["active"]:
+                        ms = ctypes.cast(l_param, ctypes.POINTER(_MSLLHOOKSTRUCT)).contents
+                        if not (int(ms.flags) & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)):
+                            sx, sy = int(ms.pt.x), int(ms.pt.y)
+                            hwnd = target_hwnd
+                            if not hwnd:
+                                hit = u32.WindowFromPoint(_POINT(sx, sy))
+                                root_hit = u32.GetAncestor(hit, GA_ROOT) if hit else 0
+                                cand = int(root_hit or hit or 0)
+                                if allowed_hwnds is None or cand in allowed_hwnds:
+                                    hwnd = cand
+                            if hwnd and u32.IsWindow(hwnd) and not u32.IsIconic(hwnd):
+                                rect = _RECT()
+                                pt = _POINT(sx, sy)
+                                if u32.GetClientRect(hwnd, ctypes.byref(rect)) and u32.ScreenToClient(
+                                    hwnd, ctypes.byref(pt)
+                                ):
+                                    w = int(rect.right - rect.left)
+                                    h = int(rect.bottom - rect.top)
+                                    cx, cy = int(pt.x), int(pt.y)
+                                    if w > 0 and h > 0 and 0 <= cx < w and 0 <= cy < h:
+                                        rx = clamp_unit(cx / max(1, w - 1) if w > 1 else 0.0)
+                                        ry = clamp_unit(cy / max(1, h - 1) if h > 1 else 0.0)
+                                        result_box["value"] = {
+                                            "hwnd": int(hwnd),
+                                            "x": cx,
+                                            "y": cy,
+                                            "rx": round(rx, 4),
+                                            "ry": round(ry, 4),
+                                            "width": w,
+                                            "height": h,
+                                        }
+                                        swallowing_up["active"] = True
+                                        # Swallow the pick click so it doesn't click in-game (L5)
+                                        return 1
                 return u32.CallNextHookEx(None, n_code, w_param, l_param)
 
             kb_proc = HOOKPROC(kb_cb)
