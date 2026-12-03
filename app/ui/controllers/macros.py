@@ -166,7 +166,12 @@ class MacrosMixin:
         if not reset:
             self.macro_status_var.set("Edits disabled: macros.json is corrupt (original preserved).")
             return False
-        # User explicitly chose to start fresh (backup stays untouched on disk)
+        # User explicitly chose to start fresh — guarantee a .bak exists first even on non-corrupt load errors
+        if not self._macro_corrupt_backup and self.macro_storage.exists():
+            try:
+                self._macro_corrupt_backup = self.macro_storage._backup_corrupt_file()
+            except Exception:
+                pass
         self.macro_storage._blocked_corrupt_reason = None
         self.macro_storage._loaded_ok = True
         self._macro_save_blocked = False
@@ -178,12 +183,20 @@ class MacrosMixin:
         return True
 
     @contextlib.contextmanager
-    def _pause_hotkeys_for_capture(self):
-        """Temporarily pause global hotkeys and scheduler while capturing keys/hotkeys (M2, L2)."""
+    def _pause_hotkeys_for_capture(self, *, keep_emergency: bool = False):
+        """Temporarily pause global hotkeys and scheduler while capturing keys/hotkeys (M2, L2).
+
+        When `keep_emergency=True` (used for Step Editor dialogs), Emergency Stop (ID 101)
+        stays registered so a running macro can still be halted immediately.
+        """
         self._capture_dialog_open = True
         was_running = bool(self.hotkey_mgr._thread and self.hotkey_mgr._thread.is_alive())
         if was_running:
-            self.hotkey_mgr.stop()
+            if keep_emergency:
+                em_bindings, _ = self._build_all_hotkey_bindings(include_launcher=False)
+                self.hotkey_mgr.reload(em_bindings)
+            else:
+                self.hotkey_mgr.stop()
         try:
             yield
         finally:
@@ -518,7 +531,7 @@ class MacrosMixin:
             m = self._get_selected_macro()
             if m is None:
                 return
-        with self._pause_hotkeys_for_capture():
+        with self._pause_hotkeys_for_capture(keep_emergency=True):
             step = ask_macro_step(self, initial_step=None, on_pick_point=self._pick_roblox_point)
         if step is None:
             return
@@ -542,7 +555,7 @@ class MacrosMixin:
         idx = self.macros_view.get_selected_step_index()
         if idx is None or not (0 <= idx < len(m.steps)):
             return
-        with self._pause_hotkeys_for_capture():
+        with self._pause_hotkeys_for_capture(keep_emergency=True):
             edited = ask_macro_step(self, initial_step=m.steps[idx], on_pick_point=self._pick_roblox_point)
         if edited is None:
             return

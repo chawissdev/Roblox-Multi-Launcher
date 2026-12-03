@@ -111,6 +111,18 @@ class MacroDialogHelpersTests(unittest.TestCase):
         self.assertIsNone(tk_event_to_key_name(ev_shift))
         self.assertIsNone(tk_event_to_hotkey(ev_shift))
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows Tk NumLock state bit check")
+    def test_n4_windows_numlock_bit_not_treated_as_alt(self):
+        # On Windows Tk, state=0x0008 is NumLock, NOT Alt (0x20000 is Alt)
+        ev_f8_numlock = types.SimpleNamespace(keysym="F8", keycode=0x77, state=0x0008)
+        self.assertEqual(tk_event_to_hotkey(ev_f8_numlock), "F8")
+
+        ev_ctrl_f9_numlock = types.SimpleNamespace(keysym="F9", keycode=0x78, state=0x0004 | 0x0008)
+        self.assertEqual(tk_event_to_hotkey(ev_ctrl_f9_numlock), "Ctrl+F9")
+
+        ev_alt_f8_numlock = types.SimpleNamespace(keysym="F8", keycode=0x77, state=0x20000 | 0x0008)
+        self.assertEqual(tk_event_to_hotkey(ev_alt_f8_numlock), "Alt+F8")
+
 
 class _NoOpWinUtils:
     is_windows = False

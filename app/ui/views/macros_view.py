@@ -146,7 +146,7 @@ class MacrosView(tk.Frame):
             textvariable=self.app.macro_mode_var,
             values=list(DELIVERY_LABELS.values()),
             state="readonly",
-            width=25,
+            width=27,
             style="Minimal.TCombobox",
         )
         mode_cb.pack(side="left", padx=(4, 8))

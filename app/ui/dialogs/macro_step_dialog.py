@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 import tkinter as tk
 from tkinter import ttk
@@ -108,7 +109,8 @@ def tk_event_to_hotkey(event) -> str | None:
         mods |= MOD_CONTROL
     if state & 0x0001:  # Shift
         mods |= MOD_SHIFT
-    if state & 0x20000 or state & 0x0008:  # Alt on Windows Tk
+    # On Windows Tk, 0x20000 is Alt and 0x0008 is NumLock (N4); only check 0x0008 on non-Windows.
+    if (state & 0x20000) or (sys.platform != "win32" and (state & 0x0008)):
         mods |= MOD_ALT
     try:
         _, vk = parse_hotkey(key_name)
