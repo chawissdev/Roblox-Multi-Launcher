@@ -75,31 +75,40 @@ class WindowToolsMixin:
             self._toast_win = None
 
     def _toggle_hotkeys(self, save: bool = True):
-        if self.hotkeys_var.get():
-            if hasattr(self, "_build_all_hotkey_bindings"):
-                bindings, labels = self._build_all_hotkey_bindings()
-                self._hotkey_labels = labels
-                if self.hotkey_mgr._thread and self.hotkey_mgr._thread.is_alive():
-                    reg, failed = self.hotkey_mgr.reload(bindings)
+        if hasattr(self, "_build_all_hotkey_bindings"):
+            bindings, labels = self._build_all_hotkey_bindings(include_launcher=bool(self.hotkeys_var.get()))
+            self._hotkey_labels = labels
+            if self.hotkey_mgr._thread and self.hotkey_mgr._thread.is_alive():
+                reg, failed = self.hotkey_mgr.reload(bindings)
+            else:
+                self.hotkey_mgr.reload(bindings)
+                reg = self.hotkey_mgr.start() if bindings else []
+                failed = list(self.hotkey_mgr.failed_ids)
+            if self.hotkeys_var.get():
+                if reg:
+                    msg = "Hotkeys ON: F4/F6–F10 · F11=Rec · Ctrl+Shift+F12=Stop All"
+                    if failed:
+                        bad = ", ".join(labels.get(i, str(i)) for i in failed)
+                        msg += f" (busy: {bad})"
+                    self._set_status(msg, log=True)
                 else:
-                    self.hotkey_mgr.reload(bindings)
-                    reg = self.hotkey_mgr.start()
-                    failed = list(self.hotkey_mgr.failed_ids)
+                    self._set_status("Could not register Global Hotkeys (keys may be in use by another app).", log=True)
             else:
-                labels = {}
-                reg = self.hotkey_mgr.start()
-                failed = list(getattr(self.hotkey_mgr, "failed_ids", []))
-            if reg:
-                msg = "Global Hotkeys active: F4=Trim, F6=Tiny, F7=Grid, F8=Show/Hide, F9=Min, F10=Restore, F11=Rec, Ctrl+Shift+F12=Stop Macros"
-                if failed:
-                    bad = ", ".join(labels.get(i, str(i)) for i in failed)
-                    msg += f" (unavailable: {bad})"
-                self._set_status(msg, log=True)
-            else:
-                self._set_status("Could not register Global Hotkeys (keys may be in use by another app).", log=True)
+                stop_hk = self.macro_settings.get("emergency_stop_hotkey") or "Ctrl+Shift+F12"
+                self._set_status(
+                    f"Launcher hotkeys OFF (Emergency Stop {stop_hk} stays active).",
+                    log=True,
+                )
         else:
-            self.hotkey_mgr.stop()
-            self._set_status("Global Hotkeys disabled.", log=True)
+            if self.hotkeys_var.get():
+                reg = self.hotkey_mgr.start()
+                if reg:
+                    self._set_status("Global Hotkeys active: F4=Trim, F6=Tiny, F7=Grid, F8=Show/Hide, F9=Min, F10=Restore", log=True)
+                else:
+                    self._set_status("Could not register Global Hotkeys (keys may be in use by another app).", log=True)
+            else:
+                self.hotkey_mgr.stop()
+                self._set_status("Global Hotkeys disabled.", log=True)
         if save:
             self._on_setting_changed()
 

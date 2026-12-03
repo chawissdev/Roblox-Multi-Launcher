@@ -200,6 +200,61 @@ class MacroAppIntegrationTests(unittest.TestCase):
 
                         # Ensure macros.json saved ONLY in temp dir, never touching real accounts
                         self.assertTrue(os.path.exists(os.path.join(td, "macros.json")))
+
+                        # C3: Speed formatted consistently with 1 decimal
+                        self.assertEqual(app.macro_speed_var.get(), "1.0")
+
+                        # C4: Ultra-Mini -> Normal restores previously active 'macros' tab
+                        app._switch_tab("macros")
+                        app._toggle_mini_mode()
+                        self.assertEqual(app._active_tab, "accounts")
+                        app._toggle_mini_mode()
+                        self.assertEqual(app._active_tab, "macros")
+
+                        # M1: Comboboxes inside MacrosView bind <MouseWheel> directly so wheel cannot flip values
+                        self.assertTrue(bool(app.macros_view.macro_cb.bind("<MouseWheel>")))
+
+                        # M2: _pause_hotkeys_for_capture sets flag, stops hotkey_mgr, and restores on exit
+                        stop_calls = []
+                        reload_calls = []
+                        app.hotkey_mgr._thread = mock.MagicMock(is_alive=lambda: True)
+                        app.hotkey_mgr.stop = lambda: stop_calls.append(True)
+                        orig_reload = app._reload_all_hotkeys
+                        app._reload_all_hotkeys = lambda: reload_calls.append(True)
+                        try:
+                            with app._pause_hotkeys_for_capture():
+                                self.assertTrue(app._capture_dialog_open)
+                                self.assertEqual(len(stop_calls), 1)
+                            self.assertFalse(app._capture_dialog_open)
+                            self.assertEqual(len(reload_calls), 1)
+                        finally:
+                            app._reload_all_hotkeys = orig_reload
+                            app.hotkey_mgr._thread = None
+
+                        # M3: Emergency Stop (101) remains in bindings even when Global Hotkeys is OFF
+                        app.hotkeys_var.set(False)
+                        off_bindings, _ = app._build_all_hotkey_bindings()
+                        self.assertEqual(list(off_bindings.keys()), [101])
+
+                        # L2: Scheduler skips while recording or capture dialog open
+                        started_sched = []
+                        app.macro_engine.start_macro = lambda macro, **kw: (started_sched.append(macro.id) or (True, "ok"))
+                        app.macro_scheduler.due = lambda macros, now, running_ids=None: list(macros)
+                        app._capture_dialog_open = True
+                        app._tick_macro_scheduler()
+                        self.assertEqual(started_sched, [])
+                        app._capture_dialog_open = False
+
+                        # L3: Emergency Stop hotkey handler also stops active recording
+                        rec_stopped = []
+                        app.input_recorder._running = True
+                        app._toggle_macro_record = lambda: rec_stopped.append(True)
+                        app._on_emergency_hotkey_ui(0)
+                        self.assertEqual(len(rec_stopped), 1)
+                        app.input_recorder._running = False
+
+                        # L6: Duplicate import names get ' (imported)' suffix
+                        self.assertEqual(app._unique_import_name("UI Test Macro"), "UI Test Macro (imported)")
                     finally:
                         app._on_close()
             finally:
@@ -226,6 +281,10 @@ class MacroAppIntegrationTests(unittest.TestCase):
                     try:
                         self.assertTrue(app._macro_save_blocked)
                         self.assertFalse(app._save_macros_to_disk())
+                        # L1: declining reset refuses _macro_new() so user is never misled into unpersisted edits
+                        with mock.patch("app.ui.controllers.macros.messagebox.askyesno", return_value=False):
+                            app._macro_new()
+                        self.assertEqual(app.macros, [])
                         with open(corrupt_path, "r", encoding="utf-8") as f:
                             self.assertEqual(f.read(), "{bad json")
                     finally:

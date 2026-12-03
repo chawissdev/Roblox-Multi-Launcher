@@ -131,6 +131,9 @@ def _center_dialog(dlg: tk.Toplevel, parent) -> None:
         dlg.geometry(f"+{max(0, px)}+{max(0, py)}")
     except tk.TclError:
         pass
+    # Re-apply dark titlebar after geometry realization and first map so Windows repaints frame (C2)
+    apply_dark_titlebar(dlg)
+    dlg.bind("<Map>", lambda _e: apply_dark_titlebar(dlg), add="+")
 
 
 def ask_macro_step(
@@ -200,7 +203,7 @@ def ask_macro_step(
     def _start_key_capture(btn):
         capturing_key["active"] = True
         btn.configure(text="Press key...", bg=THEME["blue"])
-        err_var.set("Press any key on your keyboard (Esc cancels capture).")
+        err_var.set("Press any key on your keyboard to capture it (including Esc).")
 
         def _on_key(ev):
             if not capturing_key["active"]:

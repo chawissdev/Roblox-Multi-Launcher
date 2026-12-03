@@ -74,6 +74,8 @@ def ask_string(parent, title: str, prompt: str, show: str = "", initialvalue: st
         dlg.geometry(f"+{max(0, px)}+{max(0, py)}")
     except tk.TclError:
         pass
+    apply_dark_titlebar(dlg)
+    dlg.bind("<Map>", lambda _e: apply_dark_titlebar(dlg), add="+")
 
     entry.focus_set()
     if initialvalue:

@@ -87,6 +87,7 @@ class RobloxLauncherApp(
         self._log_expanded = False
         self._mini_mode = False
         self._active_tab = "accounts"
+        self._pre_mini_tab = "accounts"
 
         # Core settings variables (keys match accounts.enc.json 100%)
         self.delay_var = tk.StringVar(value="5")
@@ -539,7 +540,8 @@ class RobloxLauncherApp(
     def _toggle_mini_mode(self):
         self._mini_mode = not self._mini_mode
         if self._mini_mode:
-            # Collapse log if open, stay on Accounts view, shrink window to Ultra-Mini
+            # Collapse log if open, remember active tab, stay on Accounts view, shrink window to Ultra-Mini
+            self._pre_mini_tab = self._active_tab
             if self._log_visible:
                 self._toggle_log_drawer()
             self._switch_tab("accounts")
@@ -561,6 +563,8 @@ class RobloxLauncherApp(
             norm_w = max(WINDOW_NORMAL_SIZE[0], self.header.winfo_reqwidth() + 6)
             self.geometry(f"{norm_w}x{WINDOW_NORMAL_SIZE[1]}")
             self.accounts_view.set_mini_mode(False)
+            if self._pre_mini_tab in self._views:
+                self._switch_tab(self._pre_mini_tab)
 
     def _pill_toggle_multi(self):
         self.multi_var.set(not self.multi_var.get())

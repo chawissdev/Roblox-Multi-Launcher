@@ -4,7 +4,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from app.config import THEME
-from app.ui.scrolling import make_scroll_area
+from app.ui.scrolling import make_scroll_area, wheel_steps
 from app.ui.theme import attach_tooltip, make_btn, make_check, make_entry, make_section
 
 DELIVERY_LABELS = {
@@ -50,7 +50,21 @@ class MacrosView(tk.Frame):
         self._build_ui()
 
     def _build_ui(self):
-        _, body = make_scroll_area(self, THEME["bg"])
+        canvas, body = make_scroll_area(self, THEME["bg"])
+        self._scroll_canvas = canvas
+        self._scroll_body = body
+
+        def _guard_combo_wheel(cb: ttk.Combobox):
+            """Prevent wheel-scrolling over a combobox from mutating macro settings (M1)."""
+            def _on_cb_wheel(event):
+                try:
+                    if body.winfo_reqheight() > canvas.winfo_height():
+                        canvas.yview_scroll(wheel_steps(event.delta), "units")
+                except tk.TclError:
+                    pass
+                return "break"
+
+            cb.bind("<MouseWheel>", _on_cb_wheel)
 
         # Section 1: Macro selector & main controls
         top_sec = make_section(body, "MACRO PROFILES & CONTROLS")
@@ -69,6 +83,7 @@ class MacrosView(tk.Frame):
         )
         self.macro_cb.pack(side="left", padx=(4, 6), fill="x", expand=True)
         self.macro_cb.bind("<<ComboboxSelected>>", lambda _e: self.app._on_macro_selected())
+        _guard_combo_wheel(self.macro_cb)
 
         make_btn(sel_row, "+ New", self.app._macro_new, bg=THEME["blue"], bold=True, padx=7, pady=2, font_size=8).pack(side="left", padx=(0, 3))
         make_btn(sel_row, "⧉", self.app._macro_duplicate, padx=6, pady=2, font_size=8).pack(side="left", padx=(0, 3))
@@ -131,11 +146,12 @@ class MacrosView(tk.Frame):
             textvariable=self.app.macro_mode_var,
             values=list(DELIVERY_LABELS.values()),
             state="readonly",
-            width=22,
+            width=25,
             style="Minimal.TCombobox",
         )
         mode_cb.pack(side="left", padx=(4, 8))
         mode_cb.bind("<<ComboboxSelected>>", lambda _e: self.app._on_macro_config_changed())
+        _guard_combo_wheel(mode_cb)
 
         tk.Label(r1, text="Target:", bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 8)).pack(side="left")
         scope_cb = ttk.Combobox(
@@ -143,11 +159,12 @@ class MacrosView(tk.Frame):
             textvariable=self.app.macro_scope_var,
             values=list(SCOPE_LABELS.values()),
             state="readonly",
-            width=17,
+            width=19,
             style="Minimal.TCombobox",
         )
         scope_cb.pack(side="left", padx=(4, 8))
         scope_cb.bind("<<ComboboxSelected>>", lambda _e: self.app._on_macro_config_changed())
+        _guard_combo_wheel(scope_cb)
 
         tk.Label(r1, text="Coords:", bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 8)).pack(side="left")
         coord_cb = ttk.Combobox(
@@ -155,11 +172,12 @@ class MacrosView(tk.Frame):
             textvariable=self.app.macro_coord_var,
             values=list(COORD_LABELS.values()),
             state="readonly",
-            width=9,
+            width=10,
             style="Minimal.TCombobox",
         )
         coord_cb.pack(side="left", padx=(4, 0))
         coord_cb.bind("<<ComboboxSelected>>", lambda _e: self.app._on_macro_config_changed())
+        _guard_combo_wheel(coord_cb)
 
         tk.Label(
             cfg_sec,
@@ -200,6 +218,7 @@ class MacrosView(tk.Frame):
         )
         loop_cb.pack(side="left", padx=(4, 6))
         loop_cb.bind("<<ComboboxSelected>>", lambda _e: self.app._on_macro_config_changed())
+        _guard_combo_wheel(loop_cb)
 
         tk.Label(r2, text="Count:", bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 8)).pack(side="left")
         e_cnt = make_entry(r2, self.app.macro_loop_count_var, width=5, justify="center")
@@ -247,11 +266,12 @@ class MacrosView(tk.Frame):
             textvariable=self.app.macro_sched_mode_var,
             values=list(SCHED_LABELS.values()),
             state="readonly",
-            width=12,
+            width=14,
             style="Minimal.TCombobox",
         )
         sched_cb.pack(side="left", padx=(4, 4))
         sched_cb.bind("<<ComboboxSelected>>", lambda _e: self.app._on_macro_config_changed())
+        _guard_combo_wheel(sched_cb)
 
         e_sched = make_entry(r3, self.app.macro_sched_value_var, width=7, justify="center")
         e_sched.pack(side="left", padx=(0, 6), ipady=1)

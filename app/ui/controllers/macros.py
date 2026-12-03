@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import os
 import queue
 import threading
 import time
@@ -76,6 +78,8 @@ class MacrosMixin:
         self._selected_macro_id: str | None = None
         self._macro_ui_loading = False
         self._macro_save_blocked = False
+        self._macro_corrupt_backup: str | None = None
+        self._capture_dialog_open = False
         self._macro_poll_id = None
         self._macro_sched_id = None
         self._recorder_queue: queue.Queue[MacroStep] = queue.Queue()
@@ -121,18 +125,70 @@ class MacrosMixin:
                 self._selected_macro_id = None
         except (CorruptMacroFileError, SchemaVersionError) as exc:
             self._macro_save_blocked = True
+            self._macro_corrupt_backup = getattr(exc, "backup_path", None)
             self.macros = []
             self._selected_macro_id = None
-            msg = f"Macros load blocked (file preserved): {exc}"
+            msg = f"Macros load blocked (original preserved): {exc}"
             self.macro_status_var.set(msg)
             self._append_log(f"[Macros] {msg}")
         except Exception as exc:
             self._macro_save_blocked = True
+            self._macro_corrupt_backup = None
             self.macros = []
             self._selected_macro_id = None
             msg = f"Failed to load macros.json: {exc}"
             self.macro_status_var.set(msg)
             self._append_log(f"[Macros] {msg}")
+
+    def _guard_macro_writable(self) -> bool:
+        """Prevent silent unpersisted edits when macros.json is protected after a load error (L1)."""
+        if not self._macro_save_blocked:
+            return True
+        if self.macro_storage._blocked_newer_version is not None:
+            messagebox.showwarning(
+                "Macros File Protected",
+                "macros.json was written by a newer version of this app and is read-only here.\n"
+                "Edits are disabled to avoid losing data.",
+                parent=self,
+            )
+            return False
+        bak_note = (
+            f"\nBackup copy: {os.path.basename(self._macro_corrupt_backup)}"
+            if self._macro_corrupt_backup
+            else ""
+        )
+        reset = messagebox.askyesno(
+            "Corrupt Macros File",
+            f"macros.json could not be loaded (original file kept untouched).{bak_note}\n\n"
+            "Start fresh with a clean macros.json so your edits can be saved?",
+            parent=self,
+        )
+        if not reset:
+            self.macro_status_var.set("Edits disabled: macros.json is corrupt (original preserved).")
+            return False
+        # User explicitly chose to start fresh (backup stays untouched on disk)
+        self.macro_storage._blocked_corrupt_reason = None
+        self.macro_storage._loaded_ok = True
+        self._macro_save_blocked = False
+        self._macro_corrupt_backup = None
+        self.macros = []
+        self._selected_macro_id = None
+        self._save_macros_to_disk()
+        self.macro_status_var.set("Started fresh macros.json (previous .bak backup preserved).")
+        return True
+
+    @contextlib.contextmanager
+    def _pause_hotkeys_for_capture(self):
+        """Temporarily pause global hotkeys and scheduler while capturing keys/hotkeys (M2, L2)."""
+        self._capture_dialog_open = True
+        was_running = bool(self.hotkey_mgr._thread and self.hotkey_mgr._thread.is_alive())
+        if was_running:
+            self.hotkey_mgr.stop()
+        try:
+            yield
+        finally:
+            self._capture_dialog_open = False
+            self._reload_all_hotkeys()
 
     def _save_macros_to_disk(self) -> bool:
         if self._macro_save_blocked:
@@ -196,7 +252,7 @@ class MacrosMixin:
             self.macro_loop_count_var.set(str(m.loop_count))
             self.macro_loop_delay_var.set(str(m.loop_delay_ms))
             self.macro_loop_jitter_var.set(str(m.loop_jitter_ms))
-            self.macro_speed_var.set(f"{m.speed:g}")
+            self.macro_speed_var.set(f"{m.speed:.1f}")
             self.macro_hotkey_var.set(m.hotkey or "(None)")
 
             self.macro_sched_enabled_var.set(m.schedule.enabled)
@@ -225,6 +281,9 @@ class MacrosMixin:
             return
         m = self._get_selected_macro()
         if m is None:
+            return
+        if not self._guard_macro_writable():
+            self._sync_macro_ui()
             return
         try:
             mode = DELIVERY_FROM_LABEL.get(self.macro_mode_var.get(), "foreground")
@@ -304,17 +363,21 @@ class MacrosMixin:
     # Macro Profile CRUD & Import/Export
     # -----------------------------
     def _macro_new(self):
+        if not self._guard_macro_writable():
+            return
         name = ask_string(self, "New Macro", "Macro name:", initialvalue=f"Macro {len(self.macros) + 1}")
         if not name or not name.strip():
             return
         m = Macro(name=name.strip(), delivery_mode="foreground", steps=[])
         self.macros.append(m)
         self._selected_macro_id = m.id
-        self._save_macros_to_disk()
-        self._sync_macro_ui()
-        self._set_status(f"Created macro '{m.name}'.", log=True)
+        if self._save_macros_to_disk():
+            self._sync_macro_ui()
+            self._set_status(f"Created macro '{m.name}'.", log=True)
 
     def _macro_duplicate(self):
+        if not self._guard_macro_writable():
+            return
         m = self._get_selected_macro()
         if m is None:
             return
@@ -325,11 +388,13 @@ class MacrosMixin:
         cloned = Macro.from_dict(cloned_dict)
         self.macros.append(cloned)
         self._selected_macro_id = cloned.id
-        self._save_macros_to_disk()
-        self._sync_macro_ui()
-        self._set_status(f"Duplicated macro '{m.name}'.", log=True)
+        if self._save_macros_to_disk():
+            self._sync_macro_ui()
+            self._set_status(f"Duplicated macro '{m.name}'.", log=True)
 
     def _macro_rename(self):
+        if not self._guard_macro_writable():
+            return
         m = self._get_selected_macro()
         if m is None:
             return
@@ -341,6 +406,8 @@ class MacrosMixin:
         self._sync_macro_ui()
 
     def _macro_delete(self):
+        if not self._guard_macro_writable():
+            return
         m = self._get_selected_macro()
         if m is None:
             return
@@ -355,16 +422,39 @@ class MacrosMixin:
         self._sync_macro_ui()
         self._set_status(f"Deleted macro '{m.name}'.", log=True)
 
+    @staticmethod
+    def _default_macro_dialog_dir() -> str:
+        """Keep Import/Export dialogs away from the project folder containing accounts.enc.json (L5)."""
+        if os.path.abspath(app_config.DATA_DIR) != os.path.abspath(app_config.BASE_DIR):
+            return app_config.DATA_DIR
+        docs = os.path.join(os.path.expanduser("~"), "Documents")
+        return docs if os.path.isdir(docs) else os.path.expanduser("~")
+
+    def _unique_import_name(self, base_name: str) -> str:
+        existing = {x.name.lower() for x in self.macros}
+        if base_name.lower() not in existing:
+            return base_name
+        cand = f"{base_name} (imported)"
+        n = 2
+        while cand.lower() in existing:
+            cand = f"{base_name} (imported {n})"
+            n += 1
+        return cand
+
     def _macro_import(self):
+        if not self._guard_macro_writable():
+            return
         path = filedialog.askopenfilename(
             parent=self,
             title="Import Macro JSON",
+            initialdir=self._default_macro_dialog_dir(),
             filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
         )
         if not path:
             return
         try:
             imported = MacroStorage.import_macro(path, new_id=True)
+            imported.name = self._unique_import_name(imported.name)
             # Clear colliding hotkeys on import
             existing_hks = self._collect_reserved_hotkeys()
             if imported.hotkey and imported.hotkey.lower() in {h.lower() for h in existing_hks}:
@@ -386,6 +476,7 @@ class MacrosMixin:
         path = filedialog.asksaveasfilename(
             parent=self,
             title="Export Macro JSON",
+            initialdir=self._default_macro_dialog_dir(),
             initialfile=f"{safe_name}.json",
             defaultextension=".json",
             filetypes=[("JSON files", "*.json")],
@@ -406,11 +497,11 @@ class MacrosMixin:
         return pick_point_once(allowed_hwnds=hwnds if hwnds else None, timeout_sec=15.0)
 
     def _commit_steps_change(self, macro: Macro, new_steps: list[MacroStep], select_idx: int | None = None) -> bool:
+        if not self._guard_macro_writable():
+            return False
         try:
             validate_steps(new_steps)
         except ValueError as exc:
-            # Allow editing while constructing loop_start before adding loop_end? No — warn cleanly
-            # unless user intentionally adds loop_start; auto-pair loop_start + loop_end in UI!
             messagebox.showwarning("Invalid Steps", str(exc), parent=self)
             return False
         macro.steps = new_steps
@@ -419,13 +510,16 @@ class MacrosMixin:
         return True
 
     def _macro_step_add(self):
+        if not self._guard_macro_writable():
+            return
         m = self._get_selected_macro()
         if m is None:
             self._macro_new()
             m = self._get_selected_macro()
             if m is None:
                 return
-        step = ask_macro_step(self, initial_step=None, on_pick_point=self._pick_roblox_point)
+        with self._pause_hotkeys_for_capture():
+            step = ask_macro_step(self, initial_step=None, on_pick_point=self._pick_roblox_point)
         if step is None:
             return
         sel = self.macros_view.get_selected_step_index()
@@ -440,13 +534,16 @@ class MacrosMixin:
         self._commit_steps_change(m, new_steps, select_idx=insert_at)
 
     def _macro_step_edit(self):
+        if not self._guard_macro_writable():
+            return
         m = self._get_selected_macro()
         if m is None:
             return
         idx = self.macros_view.get_selected_step_index()
         if idx is None or not (0 <= idx < len(m.steps)):
             return
-        edited = ask_macro_step(self, initial_step=m.steps[idx], on_pick_point=self._pick_roblox_point)
+        with self._pause_hotkeys_for_capture():
+            edited = ask_macro_step(self, initial_step=m.steps[idx], on_pick_point=self._pick_roblox_point)
         if edited is None:
             return
         new_steps = list(m.steps)
@@ -570,16 +667,21 @@ class MacrosMixin:
         return res
 
     def _macro_set_hotkey(self):
+        if not self._guard_macro_writable():
+            return
         m = self._get_selected_macro()
         if m is None:
             return
         reserved = self._collect_reserved_hotkeys(exclude_macro_id=m.id)
-        chosen = ask_hotkey(
-            self,
-            title=f"Hotkey for {m.name}",
-            initial_hotkey=m.hotkey,
-            reserved_hotkeys=reserved,
-        )
+        # Pause live global hotkeys while capturing so pressing an existing hotkey triggers
+        # the conflict warning instead of firing the other macro or launcher action (M2).
+        with self._pause_hotkeys_for_capture():
+            chosen = ask_hotkey(
+                self,
+                title=f"Hotkey for {m.name}",
+                initial_hotkey=m.hotkey,
+                reserved_hotkeys=reserved,
+            )
         if chosen is None:
             return
         m.hotkey = chosen
@@ -587,60 +689,70 @@ class MacrosMixin:
         self._reload_all_hotkeys()
         self._sync_macro_ui()
 
-    def _build_all_hotkey_bindings(self) -> tuple[dict, dict[int, str]]:
-        """Combine existing launcher hotkeys (IDs 1..6) + Macro hotkeys (IDs 100+)."""
-        bindings: dict = {
-            1: (0x73, lambda: self.after(0, lambda: self._trim_ram(show_toast=True))),
-            2: (0x75, lambda: self.after(0, lambda: self._arrange_tiny_windows(show_toast=True))),
-            3: (0x76, lambda: self.after(0, lambda: self._arrange_windows(show_toast=True))),
-            4: (0x77, lambda: self.after(0, self._toggle_launcher_window)),
-            5: (0x78, lambda: self.after(0, lambda: self._minimize_all(show_toast=True))),
-            6: (0x79, lambda: self.after(0, lambda: self._restore_all(show_toast=True))),
-        }
-        labels: dict[int, str] = {
-            1: "F4 (Trim)",
-            2: "F6 (Tiny)",
-            3: "F7 (Grid)",
-            4: "F8 (Show/Hide)",
-            5: "F9 (Min)",
-            6: "F10 (Restore)",
-        }
+    def _build_all_hotkey_bindings(self, include_launcher: bool | None = None) -> tuple[dict, dict[int, str]]:
+        """Combine launcher/macro hotkeys; Emergency Stop (ID 101) stays active even when Global Hotkeys is off (M3)."""
+        all_on = bool(self.hotkeys_var.get()) if include_launcher is None else bool(include_launcher)
+        bindings: dict = {}
+        labels: dict[int, str] = {}
 
-        rec_hk = self.macro_settings.get("record_hotkey", "F11")
-        if rec_hk:
-            try:
-                mods, vk = parse_hotkey(rec_hk)
-                bindings[100] = (mods | MOD_NOREPEAT, vk, lambda: self.after(0, self._toggle_macro_record))
-                labels[100] = f"{rec_hk} (Record)"
-            except ValueError:
-                pass
+        if all_on:
+            bindings.update(
+                {
+                    1: (0x73, lambda: self.after(0, lambda: self._trim_ram(show_toast=True))),
+                    2: (0x75, lambda: self.after(0, lambda: self._arrange_tiny_windows(show_toast=True))),
+                    3: (0x76, lambda: self.after(0, lambda: self._arrange_windows(show_toast=True))),
+                    4: (0x77, lambda: self.after(0, self._toggle_launcher_window)),
+                    5: (0x78, lambda: self.after(0, lambda: self._minimize_all(show_toast=True))),
+                    6: (0x79, lambda: self.after(0, lambda: self._restore_all(show_toast=True))),
+                }
+            )
+            labels.update(
+                {
+                    1: "F4 (Trim)",
+                    2: "F6 (Tiny)",
+                    3: "F7 (Grid)",
+                    4: "F8 (Show/Hide)",
+                    5: "F9 (Min)",
+                    6: "F10 (Restore)",
+                }
+            )
 
+            rec_hk = self.macro_settings.get("record_hotkey", "F11")
+            if rec_hk:
+                try:
+                    mods, vk = parse_hotkey(rec_hk)
+                    bindings[100] = (mods | MOD_NOREPEAT, vk, lambda: self.after(0, self._toggle_macro_record))
+                    labels[100] = f"{rec_hk} (Record)"
+                except ValueError:
+                    pass
+
+            for idx, m in enumerate(self.macros):
+                if not m.hotkey:
+                    continue
+                try:
+                    mods, vk = parse_hotkey(m.hotkey)
+                    hk_id = 200 + idx
+                    bindings[hk_id] = (
+                        mods | MOD_NOREPEAT,
+                        vk,
+                        lambda mid=m.id: self.after(0, lambda: self._toggle_macro_by_id(mid)),
+                    )
+                    labels[hk_id] = f"{m.hotkey} ({m.name})"
+                except ValueError:
+                    pass
+
+        # Emergency Stop is ALWAYS registered so the user can always halt a runaway macro (M3, L3)
         stop_hk = self.macro_settings.get("emergency_stop_hotkey", "Ctrl+Shift+F12")
         if stop_hk:
             try:
                 mods, vk = parse_hotkey(stop_hk)
-                # Emergency Stop runs stop_all() DIRECTLY on the hotkey thread without waiting on Tk!
+
                 def _emergency_cb():
                     count = self.macro_engine.stop_all(wait_timeout=0.0)
-                    self.after(0, lambda c=count: self._on_emergency_stop_ui(c))
+                    self.after(0, lambda c=count: self._on_emergency_hotkey_ui(c))
 
                 bindings[101] = (mods | MOD_NOREPEAT, vk, _emergency_cb)
                 labels[101] = f"{stop_hk} (Emergency Stop)"
-            except ValueError:
-                pass
-
-        for idx, m in enumerate(self.macros):
-            if not m.hotkey:
-                continue
-            try:
-                mods, vk = parse_hotkey(m.hotkey)
-                hk_id = 200 + idx
-                bindings[hk_id] = (
-                    mods | MOD_NOREPEAT,
-                    vk,
-                    lambda mid=m.id: self.after(0, lambda: self._toggle_macro_by_id(mid)),
-                )
-                labels[hk_id] = f"{m.hotkey} ({m.name})"
             except ValueError:
                 pass
 
@@ -649,8 +761,14 @@ class MacrosMixin:
     def _reload_all_hotkeys(self):
         bindings, labels = self._build_all_hotkey_bindings()
         self._hotkey_labels = labels
-        _, failed = self.hotkey_mgr.reload(bindings)
-        if self.hotkeys_var.get() and failed:
+        if self.hotkey_mgr._thread and self.hotkey_mgr._thread.is_alive():
+            _, failed = self.hotkey_mgr.reload(bindings)
+        else:
+            self.hotkey_mgr.reload(bindings)
+            if bindings:
+                self.hotkey_mgr.start()
+            failed = list(self.hotkey_mgr.failed_ids)
+        if failed:
             failed_names = ", ".join(labels.get(i, str(i)) for i in failed)
             self._append_log(f"[Hotkeys] Could not register: {failed_names}")
 
@@ -695,15 +813,27 @@ class MacrosMixin:
 
     def _macro_emergency_stop(self):
         count = self.macro_engine.stop_all(wait_timeout=0.0)
+        self._on_emergency_hotkey_ui(count)
+
+    def _on_emergency_hotkey_ui(self, count: int):
+        stopped_rec = False
         if self.input_recorder.is_recording:
             self._toggle_macro_record()
-        self._on_emergency_stop_ui(count)
+            stopped_rec = True
+        self._on_emergency_stop_ui(count, stopped_recording=stopped_rec)
 
-    def _on_emergency_stop_ui(self, count: int):
-        msg = f"Emergency Stop: halted {count} macro(s) & released held keys." if count else "Emergency Stop: no macros running."
+    def _on_emergency_stop_ui(self, count: int, stopped_recording: bool = False):
+        if count and stopped_recording:
+            msg = f"Emergency Stop: halted {count} macro(s), stopped recording & released held keys."
+        elif count:
+            msg = f"Emergency Stop: halted {count} macro(s) & released held keys."
+        elif stopped_recording:
+            msg = "Emergency Stop: stopped recording."
+        else:
+            msg = "Emergency Stop: no macros running."
         self.macro_status_var.set(msg)
         self._set_status(msg, log=True)
-        self._show_toast("All macros stopped" if count else "No macros running", duration_ms=1200)
+        self._show_toast("All macros stopped" if (count or stopped_recording) else "No macros running", duration_ms=1200)
         self._update_macro_pill_and_buttons()
 
     def _on_recorder_step_threadsafe(self, step: MacroStep):
@@ -771,7 +901,14 @@ class MacrosMixin:
             self._set_status(msg, log=True)
             return
 
-        msg = f"Recording on Roblox hwnd={target_info['hwnd']}… Press {rec_hk or 'Stop'} to finish."
+        # Describe target clearly with account name or window title (L4)
+        acc_label = ""
+        for acc in self.accounts:
+            if target_info["pid"] in (acc.get("_pids") or []):
+                acc_label = acc.get("alias") or acc.get("username") or ""
+                break
+        target_desc = acc_label or target_info.get("title") or f"hwnd={target_info['hwnd']}"
+        msg = f"Recording on {target_desc} (hwnd={target_info['hwnd']})… Press {rec_hk or 'Stop'} to finish."
         self.macro_status_var.set(msg)
         self._set_status(msg, log=True)
         self._show_toast(f"Recording started ({rec_hk})", duration_ms=1200)
@@ -888,11 +1025,16 @@ class MacrosMixin:
         self._macro_sched_id = None
         try:
             now = time.time()
-            running = self.macro_engine.running_macro_ids()
-            due_macros = self.macro_scheduler.due(self.macros, now, running_ids=running)
-            for m in due_macros:
-                ok, msg = self.macro_engine.start_macro(m, accounts=self.accounts)
-                self._append_log(f"[Macro Schedule] {msg}")
+            # Pause scheduled triggers while user is actively recording or inside a capture dialog (L2)
+            if not self.input_recorder.is_recording and not self._capture_dialog_open:
+                running = self.macro_engine.running_macro_ids()
+                due_macros = self.macro_scheduler.due(self.macros, now, running_ids=running)
+                for m in due_macros:
+                    ok, msg = self.macro_engine.start_macro(m, accounts=self.accounts)
+                    if not ok and "already running" in msg.lower():
+                        self._append_log(f"[Macro Schedule] Skipped '{m.name}' (another foreground macro is running).")
+                    else:
+                        self._append_log(f"[Macro Schedule] {msg}")
             sel = self._get_selected_macro()
             if sel is not None:
                 self.macro_next_run_var.set(self.macro_scheduler.format_next_run(sel, now))
