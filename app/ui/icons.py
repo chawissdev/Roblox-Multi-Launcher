@@ -57,6 +57,25 @@ _MONITOR_BARS_GRID = [
 ]
 
 
+# 14x14 minimal lightning-bolt icon (Macro System)
+_MACRO_BOLT_GRID = [
+    "..............",
+    ".......####...",
+    "......####....",
+    ".....####.....",
+    "....####......",
+    "...#########..",
+    "...#########..",
+    "......####....",
+    ".....####.....",
+    "....####......",
+    "...####.......",
+    "..####........",
+    "..##..........",
+    "..............",
+]
+
+
 def _render_grid_icon(master, grid: list, color: str) -> tk.PhotoImage:
     """Render an ASCII pixel grid onto a transparent tk.PhotoImage."""
     height = len(grid)
@@ -88,3 +107,8 @@ def make_watcher_icon(master, color: str) -> tk.PhotoImage:
 def make_monitor_icon(master, color: str) -> tk.PhotoImage:
     """Create a crisp 14x14 Usage Monitor bar-chart icon tinted to `color`."""
     return _render_grid_icon(master, _MONITOR_BARS_GRID, color)
+
+
+def make_macro_icon(master, color: str) -> tk.PhotoImage:
+    """Create a crisp 14x14 Macro lightning icon tinted to `color`."""
+    return _render_grid_icon(master, _MACRO_BOLT_GRID, color)

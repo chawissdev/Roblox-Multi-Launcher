@@ -1,0 +1,238 @@
+"""Unit tests for Round 1b fixes (N1-N3) and Phase 2 Macros UI / Controller integration."""
+
+import os
+import sys
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+import app.config as app_config
+from app.core.macro_model import Macro, MacroStep
+from app.core.macro_storage import CorruptMacroFileError, MacroStorage
+from app.services.macro_engine import MacroEngine
+from app.system.bg_input import (
+    FakeInput,
+    ForegroundInput,
+    compute_approach_points,
+)
+from app.ui.dialogs.macro_step_dialog import tk_event_to_hotkey, tk_event_to_key_name
+
+
+class Round1bNewFixesTests(unittest.TestCase):
+    def test_n1_compute_approach_points_stays_in_bounds_and_ends_on_target(self):
+        pts = compute_approach_points(213, 112, 1002, 750, steps=3)
+        self.assertEqual(len(pts), 3)
+        self.assertEqual(pts[-1], (213, 112))
+        self.assertNotEqual(pts[0], (213, 112))
+        for x, y in pts:
+            self.assertTrue(0 <= x < 1002 and 0 <= y < 750)
+
+        # Near origin (0, 0) approaches from positive side without going negative
+        edge_pts = compute_approach_points(0, 0, 100, 100, steps=3)
+        self.assertEqual(edge_pts[-1], (0, 0))
+        for x, y in edge_pts:
+            self.assertTrue(0 <= x < 100 and 0 <= y < 100)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only SendInput glide test")
+    def test_n1_foreground_mouse_down_performs_multiple_moves_before_down(self):
+        actions = []
+
+        class _MockWinUtils:
+            def get_client_size(self, _h):
+                return (800, 600)
+
+        fg = ForegroundInput(
+            win_utils=_MockWinUtils(),
+            approach_steps=3,
+            approach_step_ms=0,
+            sleep_fn=lambda _s: None,
+        )
+        fg.is_window = lambda _h: True
+        fg.mouse_move = lambda _h, x, y: (actions.append(("move", x, y)) or True)
+        fg._send_inputs = lambda _inps: (actions.append(("down",)) or True)
+
+        ok = fg.mouse_down(1234, "left", 213, 112)
+        self.assertTrue(ok)
+        moves = [a for a in actions if a[0] == "move"]
+        self.assertGreater(len(moves), 1)
+        self.assertEqual(moves[-1], ("move", 213, 112))
+        self.assertEqual(actions[-1], ("down",))
+
+    def test_n2_single_window_foreground_keeps_one_continuous_session(self):
+        fake = FakeInput(windows={1: (800, 600, False)}, mode="foreground")
+        eng = MacroEngine(
+            input_factory=lambda _m: fake,
+            wait_fn=lambda ev, _sec: ev.is_set(),
+        )
+        m = Macro(
+            name="SingleFG",
+            delivery_mode="foreground",
+            loop_mode="count",
+            loop_count=4,
+            steps=[MacroStep("key_tap", {"key": "Space", "hold_ms": 0})],
+        )
+        ok, _ = eng.start_macro(m, explicit_hwnds=[1])
+        self.assertTrue(ok)
+        self.assertTrue(eng.wait_for_macro(m.id, timeout=2.0))
+        enters = [s for s in fake.sessions if s == ("enter", 1)]
+        exits = [s for s in fake.sessions if s == ("exit", 1)]
+        self.assertEqual(len(enters), 1)
+        self.assertEqual(len(exits), 1)
+
+    def test_n3_fresh_storage_instance_save_refuses_to_overwrite_corrupt_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "macros.json")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("{corrupt!!")
+
+            # Fresh instance WITHOUT calling load() first
+            fresh = MacroStorage(path)
+            with self.assertRaises(CorruptMacroFileError):
+                fresh.save([])
+
+            with open(path, "r", encoding="utf-8") as f:
+                self.assertEqual(f.read(), "{corrupt!!")
+
+
+class MacroDialogHelpersTests(unittest.TestCase):
+    def test_tk_event_conversions(self):
+        ev_w = types.SimpleNamespace(keysym="w", keycode=0x57, state=0)
+        self.assertEqual(tk_event_to_key_name(ev_w), "W")
+        self.assertEqual(tk_event_to_hotkey(ev_w), "W")
+
+        # Thai layout keysym with Windows VK code for 'E' (0x45)
+        ev_thai = types.SimpleNamespace(keysym="Thai_saraam", keycode=0x45, state=0x0004)
+        self.assertEqual(tk_event_to_key_name(ev_thai), "E")
+        self.assertEqual(tk_event_to_hotkey(ev_thai), "Ctrl+E")
+
+        # Bare modifier ignored
+        ev_shift = types.SimpleNamespace(keysym="Shift_L", keycode=0xA0, state=0x0001)
+        self.assertIsNone(tk_event_to_key_name(ev_shift))
+        self.assertIsNone(tk_event_to_hotkey(ev_shift))
+
+
+class _NoOpWinUtils:
+    is_windows = False
+    user32 = None
+
+    def enable_multi_roblox(self):
+        return True, "noop"
+
+    def disable_multi_roblox(self):
+        pass
+
+    def enable_773_fix(self):
+        return True, "noop"
+
+    def disable_773_fix(self):
+        pass
+
+    def is_773_fix_active(self):
+        return False
+
+    def get_roblox_window_info(self):
+        return []
+
+    def _enum_roblox_windows(self):
+        return []
+
+
+def _seed_empty_accounts(data_dir: str) -> None:
+    import json
+
+    with open(os.path.join(data_dir, "accounts.enc.json"), "w", encoding="utf-8") as f:
+        json.dump({"encrypted": False, "accounts": [], "settings": {}}, f)
+
+
+class MacroAppIntegrationTests(unittest.TestCase):
+    def test_app_boots_with_isolated_data_dir_switches_tabs_and_saves_macros(self):
+        from app.ui.main_window import RobloxLauncherApp
+
+        orig_dir = app_config.DATA_DIR
+        with tempfile.TemporaryDirectory() as td:
+            _seed_empty_accounts(td)
+            app_config.configure_data_dir(td)
+            try:
+                with mock.patch("app.ui.main_window.WindowsUtils", _NoOpWinUtils), mock.patch.object(
+                    RobloxLauncherApp, "_rescan_roblox_version", lambda self, silent=False: None
+                ), mock.patch.object(
+                    RobloxLauncherApp, "_refresh_statuses", lambda self, silent=False: None
+                ):
+                    app = RobloxLauncherApp()
+                    app.withdraw()
+                    try:
+                        # Switch to Macros tab and toggle Mini mode back and forth cleanly
+                        app._switch_tab("macros")
+                        self.assertEqual(app._active_tab, "macros")
+                        app._toggle_mini_mode()
+                        self.assertTrue(app._mini_mode)
+                        app._toggle_mini_mode()
+                        self.assertFalse(app._mini_mode)
+                        app._switch_tab("macros")
+
+                        # Create a macro with balanced loop + steps and verify persistence in isolated dir
+                        m = Macro(
+                            name="UI Test Macro",
+                            delivery_mode="foreground",
+                            hotkey="Ctrl+Shift+1",
+                            steps=[
+                                MacroStep("loop_start", {"count": 2}),
+                                MacroStep("key_tap", {"key": "Space", "hold_ms": 40}),
+                                MacroStep("loop_end", {}),
+                            ],
+                        )
+                        app.macros.append(m)
+                        app._selected_macro_id = m.id
+                        self.assertTrue(app._save_macros_to_disk())
+                        app._sync_macro_ui()
+                        self.assertEqual(len(app.macros_view.step_tree.get_children()), 3)
+
+                        # Toggle Selected Accounts scope row visibility cleanly
+                        app.macro_scope_var.set("Selected Accounts")
+                        app._on_macro_config_changed()
+                        self.assertEqual(app._get_selected_macro().target_scope, "accounts")
+
+                        # Unified hotkeys include existing F4..F10 (1..6) + Rec (100) + Stop (101) + macro (200)
+                        bindings, _ = app._build_all_hotkey_bindings()
+                        for hk_id in (1, 2, 3, 4, 5, 6, 100, 101, 200):
+                            self.assertIn(hk_id, bindings)
+
+                        # Ensure macros.json saved ONLY in temp dir, never touching real accounts
+                        self.assertTrue(os.path.exists(os.path.join(td, "macros.json")))
+                    finally:
+                        app._on_close()
+            finally:
+                app_config.configure_data_dir(orig_dir)
+
+    def test_app_blocks_macro_save_when_disk_file_is_corrupt(self):
+        from app.ui.main_window import RobloxLauncherApp
+
+        orig_dir = app_config.DATA_DIR
+        with tempfile.TemporaryDirectory() as td:
+            _seed_empty_accounts(td)
+            corrupt_path = os.path.join(td, "macros.json")
+            with open(corrupt_path, "w", encoding="utf-8") as f:
+                f.write("{bad json")
+            app_config.configure_data_dir(td)
+            try:
+                with mock.patch("app.ui.main_window.WindowsUtils", _NoOpWinUtils), mock.patch.object(
+                    RobloxLauncherApp, "_rescan_roblox_version", lambda self, silent=False: None
+                ), mock.patch.object(
+                    RobloxLauncherApp, "_refresh_statuses", lambda self, silent=False: None
+                ):
+                    app = RobloxLauncherApp()
+                    app.withdraw()
+                    try:
+                        self.assertTrue(app._macro_save_blocked)
+                        self.assertFalse(app._save_macros_to_disk())
+                        with open(corrupt_path, "r", encoding="utf-8") as f:
+                            self.assertEqual(f.read(), "{bad json")
+                    finally:
+                        app._on_close()
+            finally:
+                app_config.configure_data_dir(orig_dir)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -56,6 +56,7 @@ class MacroStorage:
         self.file_path = file_path
         self._blocked_newer_version: int | None = None
         self._blocked_corrupt_reason: str | None = None
+        self._loaded_ok: bool = False
 
     def exists(self) -> bool:
         return os.path.exists(self.file_path)
@@ -94,7 +95,9 @@ class MacroStorage:
         """
         self._blocked_newer_version = None
         self._blocked_corrupt_reason = None
+        self._loaded_ok = False
         if not os.path.exists(self.file_path):
+            self._loaded_ok = True
             return [], dict(DEFAULT_MACRO_SETTINGS)
 
         try:
@@ -151,10 +154,16 @@ class MacroStorage:
                 m.id = new_id
             seen_ids.add(m.id)
 
+        self._loaded_ok = True
         return macros, settings
 
     def save(self, macros: list[Macro], settings: dict[str, Any] | None = None) -> None:
         """Atomically save macros and settings to macros.json."""
+        # If save() is called on a fresh instance before load(), verify any existing file
+        # on disk is neither a newer schema nor corrupt/unreadable so we never wipe it (N3).
+        if not self._loaded_ok and os.path.exists(self.file_path):
+            self.load()
+
         disk_ver = self._inspect_disk_version()
         if self._blocked_newer_version is not None or (
             disk_ver is not None and disk_ver > SCHEMA_VERSION
@@ -184,6 +193,7 @@ class MacroStorage:
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp, self.file_path)
+            self._loaded_ok = True
         except Exception:
             try:
                 if os.path.exists(tmp):

@@ -5,9 +5,9 @@ import threading
 import time
 import tkinter as tk
 
+import app.config as app_config
 from app.config import (
     APP_TITLE,
-    DATA_FILE,
     THEME,
     WINDOW_MINI_MIN,
     WINDOW_MINI_SIZE,
@@ -20,12 +20,13 @@ from app.system.win_utils import WindowsUtils, apply_dark_titlebar
 from app.ui.controllers.accounts import AccountsMixin
 from app.ui.controllers.fflags import FFlagsMixin
 from app.ui.controllers.launch import LaunchMixin
+from app.ui.controllers.macros import MacrosMixin
 from app.ui.controllers.presence import PresenceMixin
 from app.ui.controllers.servers import ServersMixin
 from app.ui.controllers.tools import WindowToolsMixin
 from app.ui.controllers.watcher import WatcherMixin
 from app.ui.dialogs.monitor_window import MonitorWindow
-from app.ui.icons import make_monitor_icon, make_multi_icon, make_watcher_icon
+from app.ui.icons import make_macro_icon, make_monitor_icon, make_multi_icon, make_watcher_icon
 from app.ui.theme import (
     attach_tooltip,
     make_btn,
@@ -33,6 +34,7 @@ from app.ui.theme import (
     setup_minimal_styles,
 )
 from app.ui.views.accounts_view import AccountsView
+from app.ui.views.macros_view import MacrosView
 from app.ui.views.servers_view import ServersView
 from app.ui.views.settings_view import SettingsView
 from app.ui.views.watcher_view import WatcherView
@@ -42,6 +44,7 @@ class RobloxLauncherApp(
     AccountsMixin,
     LaunchMixin,
     WatcherMixin,
+    MacrosMixin,
     PresenceMixin,
     ServersMixin,
     FFlagsMixin,
@@ -56,7 +59,7 @@ class RobloxLauncherApp(
         self.configure(bg=THEME["bg"])
         apply_dark_titlebar(self)
 
-        self.storage = AccountStorage(DATA_FILE)
+        self.storage = AccountStorage(app_config.DATA_FILE)
         self.win_utils = WindowsUtils()
         self.accounts = []
         self.master_password = None
@@ -130,7 +133,9 @@ class RobloxLauncherApp(
         self.follow_user_var = tk.StringVar(value="")
         self.follow_info_var = tk.StringVar(value="Enter a username to check presence or follow.")
 
-        # Global Hotkey Manager (F4=Trim, F6=Tiny, F7=Grid, F8=Show/Hide, F9=Minimize, F10=Restore)
+        self._init_macro_vars()
+
+        # Global Hotkey Manager (launcher F4, F6-F10 + Macro hotkeys reloaded dynamically)
         self.hotkey_mgr = GlobalHotkeyManager(
             self.win_utils,
             {
@@ -146,6 +151,8 @@ class RobloxLauncherApp(
         setup_minimal_styles(self)
         self._build_ui()
         self._load_accounts()
+        self._load_macros_from_disk()
+        self._sync_macro_ui()
         self._settings_loaded = True
 
         # Initialize background protections based on loaded settings
@@ -160,6 +167,10 @@ class RobloxLauncherApp(
 
         if self.hotkeys_var.get():
             self._toggle_hotkeys(save=False)
+        else:
+            self._reload_all_hotkeys()
+        self._schedule_macro_poll()
+        self._schedule_macro_scheduler_tick()
         self._schedule_next_periodic()
         if self.auto_relaunch_var.get():
             self._toggle_auto_relaunch(save=False)
@@ -252,6 +263,7 @@ class RobloxLauncherApp(
         for key, label in [
             ("accounts", "Accounts"),
             ("watcher", "Watcher"),
+            ("macros", "Macros"),
             ("servers", "Servers"),
             ("settings", "Settings"),
         ]:
@@ -289,12 +301,14 @@ class RobloxLauncherApp(
         )
         self.mini_btn.pack(side="right", padx=(4, 0))
 
-        # Crisp pixel icons for M (Multi-Roblox), W (Watcher), and Monitor pills
+        # Crisp pixel icons for M (Multi-Roblox), W (Watcher), Macro, and Monitor pills
         self._icons = {
             "multi_on": make_multi_icon(self, "#bbf7d0"),
             "multi_off": make_multi_icon(self, THEME["fg_muted"]),
             "watcher_on": make_watcher_icon(self, "#ede9fe"),
             "watcher_off": make_watcher_icon(self, THEME["fg_muted"]),
+            "macro_on": make_macro_icon(self, "#fef3c7"),
+            "macro_off": make_macro_icon(self, THEME["fg_muted"]),
             "monitor_on": make_monitor_icon(self, "#e0f2fe"),
             "monitor_off": make_monitor_icon(self, THEME["fg_dim"]),
         }
@@ -339,6 +353,7 @@ class RobloxLauncherApp(
 
         self.pill_multi = make_pill(self._pill_toggle_multi, image=self._icons["multi_on"])
         self.pill_watcher = make_pill(self._pill_toggle_watcher, image=self._icons["watcher_off"])
+        self.pill_macro = make_pill(lambda: self._switch_tab("macros"), image=self._icons["macro_off"])
         self.pill_fps = make_pill(
             lambda: self._switch_tab("settings"),
             text="FPS",
@@ -354,6 +369,18 @@ class RobloxLauncherApp(
         attach_tooltip(
             self.pill_watcher,
             lambda: f"Auto-Relaunch Watcher: {'ON' if self.auto_relaunch_var.get() else 'OFF'} (click to toggle)",
+        )
+        attach_tooltip(
+            self.pill_macro,
+            lambda: (
+                "Macro Recording active (click to open Macros)"
+                if self.input_recorder.is_recording
+                else (
+                    f"Macros running: {len(self.macro_engine.running_macro_ids())} (click to open Macros)"
+                    if self.macro_engine.running_macro_ids()
+                    else "Macros: Idle (click to open Macros)"
+                )
+            ),
         )
         attach_tooltip(
             self.pill_fps,
@@ -471,12 +498,14 @@ class RobloxLauncherApp(
 
         self.accounts_view = AccountsView(self.content, self)
         self.watcher_view = WatcherView(self.content, self)
+        self.macros_view = MacrosView(self.content, self)
         self.servers_view = ServersView(self.content, self)
         self.settings_view = SettingsView(self.content, self)
 
         self._views = {
             "accounts": self.accounts_view,
             "watcher": self.watcher_view,
+            "macros": self.macros_view,
             "servers": self.servers_view,
             "settings": self.settings_view,
         }
@@ -515,6 +544,7 @@ class RobloxLauncherApp(
                 self._toggle_log_drawer()
             self._switch_tab("accounts")
             self.nav_box.pack_forget()
+            self.pill_macro.pack_forget()
             self.pill_fps.pack_forget()
             self.launch_all_btn.configure(text="■" if self.is_launching else "▶", padx=8)
             self.mini_btn.configure(text="⤢", fg=THEME["fg"])
@@ -523,7 +553,8 @@ class RobloxLauncherApp(
             self.accounts_view.set_mini_mode(True)
         else:
             self.nav_box.pack(side="left", after=self.refresh_btn)
-            self.pill_fps.pack(side="left", padx=(2, 0), after=self.pill_watcher)
+            self.pill_macro.pack(side="left", padx=(2, 0), after=self.pill_watcher)
+            self.pill_fps.pack(side="left", padx=(2, 0), after=self.pill_macro)
             self.launch_all_btn.configure(text="■ Stop" if self.is_launching else "▶ Launch", padx=8)
             self.mini_btn.configure(text="◱", fg=THEME["fg_dim"])
             self._sync_normal_minsize()
@@ -714,6 +745,7 @@ class RobloxLauncherApp(
 
     def _on_close(self):
         self._add_login_cancel.set()
+        self._shutdown_macros()
         self._cancel_periodic_timer()
         self._cancel_watcher_timer()
         self._cancel_presence_timer()

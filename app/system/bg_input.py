@@ -366,19 +366,61 @@ class BackgroundInput:
         return self._post(hwnd, WM_MOUSEWHEEL, make_wheel_wparam(delta), make_client_lparam(sx, sy))
 
 
+def compute_approach_points(
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+    steps: int = 3,
+) -> list[tuple[int, int]]:
+    """Return `steps` client points gliding into `(x, y)` so Roblox registers hover before click (N1).
+
+    All intermediate points stay clamped inside `[0, width-1] x [0, height-1]`.
+    """
+    n = max(1, int(steps))
+    tx = max(0, min(max(0, width - 1), int(x))) if width > 0 else int(x)
+    ty = max(0, min(max(0, height - 1), int(y))) if height > 0 else int(y)
+    if n == 1:
+        return [(tx, ty)]
+    # Approach from left/top unless too close to origin, then approach from right/bottom
+    dx_dir = -1 if tx >= 6 else 1
+    dy_dir = -1 if ty >= 4 else 1
+    pts: list[tuple[int, int]] = []
+    for i in range(n - 1, 0, -1):
+        ax = tx + dx_dir * (i * 3)
+        ay = ty + dy_dir * (i * 2)
+        if width > 0 and height > 0:
+            ax = max(0, min(width - 1, ax))
+            ay = max(0, min(height - 1, ay))
+        pts.append((ax, ay))
+    pts.append((tx, ty))
+    return pts
+
+
 class ForegroundInput:
     """Dispatches keyboard and mouse input via `SendInput` after focusing target `hwnd`.
 
-    Always restores previous foreground window and minimized state on session exit,
+    Always restores previous foreground window, cursor position, and minimized state on session exit,
     even if an exception occurs mid-macro.
     """
 
     mode = "foreground"
 
-    def __init__(self, win_utils=None, user32=None, logger: logging.Logger | None = None):
+    def __init__(
+        self,
+        win_utils=None,
+        user32=None,
+        logger: logging.Logger | None = None,
+        approach_steps: int = 3,
+        approach_step_ms: int = 18,
+        sleep_fn: Callable[[float], None] | None = None,
+    ):
         self.win_utils = win_utils
         self.user32 = user32 or (getattr(win_utils, "user32", None) if win_utils is not None else None)
         self.logger = logger
+        self.approach_steps = max(1, int(approach_steps))
+        self.approach_step_ms = max(0, int(approach_step_ms))
+        self._sleep_fn = sleep_fn or time.sleep
 
     def _log(self, fmt: str, *args) -> None:
         if self.logger is not None:
@@ -571,10 +613,24 @@ class ForegroundInput:
         self._log("fg mouse_move hwnd=%s client=(%s,%s) abs=%s", hwnd, x, y, pos)
         return self._send_inputs(inp)
 
+    def _glide_to_target(self, hwnd: int, x: int, y: int) -> bool:
+        """Glide cursor through 2-3 small approach moves so Roblox detects hover before click (N1)."""
+        w, h = self.get_client_size(hwnd)
+        pts = compute_approach_points(x, y, w, h, steps=self.approach_steps)
+        delay_s = self.approach_step_ms / 1000.0
+        ok = True
+        for idx, (ax, ay) in enumerate(pts):
+            ok = self.mouse_move(hwnd, ax, ay) and ok
+            if delay_s > 0 and idx + 1 < len(pts):
+                self._sleep_fn(delay_s)
+        if delay_s > 0:
+            self._sleep_fn(delay_s)
+        return ok
+
     def mouse_down(self, hwnd: int, button: str, x: int, y: int) -> bool:
         if sys.platform != "win32" or not self.is_window(hwnd):
             return False
-        self.mouse_move(hwnd, x, y)
+        self._glide_to_target(hwnd, x, y)
         down_flag, _ = _SENDINPUT_MOUSE_FLAGS[button]
         inp = (_INPUT * 1)()
         inp[0].type = INPUT_MOUSE

@@ -76,9 +76,25 @@ class WindowToolsMixin:
 
     def _toggle_hotkeys(self, save: bool = True):
         if self.hotkeys_var.get():
-            reg = self.hotkey_mgr.start()
+            if hasattr(self, "_build_all_hotkey_bindings"):
+                bindings, labels = self._build_all_hotkey_bindings()
+                self._hotkey_labels = labels
+                if self.hotkey_mgr._thread and self.hotkey_mgr._thread.is_alive():
+                    reg, failed = self.hotkey_mgr.reload(bindings)
+                else:
+                    self.hotkey_mgr.reload(bindings)
+                    reg = self.hotkey_mgr.start()
+                    failed = list(self.hotkey_mgr.failed_ids)
+            else:
+                labels = {}
+                reg = self.hotkey_mgr.start()
+                failed = list(getattr(self.hotkey_mgr, "failed_ids", []))
             if reg:
-                self._set_status("Global Hotkeys active: F4=Trim, F6=Tiny, F7=Grid, F8=Show/Hide, F9=Min, F10=Restore", log=True)
+                msg = "Global Hotkeys active: F4=Trim, F6=Tiny, F7=Grid, F8=Show/Hide, F9=Min, F10=Restore, F11=Rec, Ctrl+Shift+F12=Stop Macros"
+                if failed:
+                    bad = ", ".join(labels.get(i, str(i)) for i in failed)
+                    msg += f" (unavailable: {bad})"
+                self._set_status(msg, log=True)
             else:
                 self._set_status("Could not register Global Hotkeys (keys may be in use by another app).", log=True)
         else:

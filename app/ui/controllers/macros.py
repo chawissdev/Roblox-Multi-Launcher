@@ -1,0 +1,934 @@
+"""Controller mixin for the Macros tab: CRUD, Record & Replay, Step Editor, Hotkeys & Schedule."""
+
+from __future__ import annotations
+
+import copy
+import queue
+import threading
+import time
+import tkinter as tk
+from tkinter import filedialog, messagebox
+
+import app.config as app_config
+from app.core.macro_model import (
+    MOD_NOREPEAT,
+    Macro,
+    MacroSchedule,
+    MacroStep,
+    format_hotkey,
+    parse_hotkey,
+    validate_steps,
+)
+from app.core.macro_scheduler import MacroScheduler
+from app.core.macro_storage import (
+    CorruptMacroFileError,
+    DEFAULT_MACRO_SETTINGS,
+    MacroStorage,
+    SchemaVersionError,
+)
+from app.services.macro_engine import MacroEngine
+from app.system.input_recorder import DEFAULT_IGNORED_HOTKEYS, InputRecorder, pick_point_once
+from app.ui.dialogs.input_dialog import ask_string
+from app.ui.dialogs.macro_step_dialog import ask_hotkey, ask_macro_step
+from app.ui.views.macros_view import (
+    COORD_FROM_LABEL,
+    COORD_LABELS,
+    DELIVERY_FROM_LABEL,
+    DELIVERY_LABELS,
+    LOOP_FROM_LABEL,
+    LOOP_LABELS,
+    SCHED_FROM_LABEL,
+    SCHED_LABELS,
+    SCOPE_FROM_LABEL,
+    SCOPE_LABELS,
+)
+
+# Reserved launcher hotkeys (F4, F6-F10) that per-macro hotkeys must not overwrite
+LAUNCHER_HOTKEY_NAMES = frozenset({"F4", "F6", "F7", "F8", "F9", "F10"})
+
+
+class MacrosMixin:
+    """Mixin for RobloxLauncherApp managing all Macro System features."""
+
+    def _init_macro_vars(self):
+        self.macro_select_var = tk.StringVar(value="")
+        self.macro_status_var = tk.StringVar(value="Idle · Ready")
+        self.macro_mode_var = tk.StringVar(value=DELIVERY_LABELS["foreground"])
+        self.macro_scope_var = tk.StringVar(value=SCOPE_LABELS["all"])
+        self.macro_coord_var = tk.StringVar(value=COORD_LABELS["relative"])
+        self.macro_accounts_var = tk.StringVar(value="")
+        self.macro_loop_mode_var = tk.StringVar(value=LOOP_LABELS["once"])
+        self.macro_loop_count_var = tk.StringVar(value="1")
+        self.macro_loop_delay_var = tk.StringVar(value="0")
+        self.macro_loop_jitter_var = tk.StringVar(value="0")
+        self.macro_speed_var = tk.StringVar(value="1.0")
+        self.macro_hotkey_var = tk.StringVar(value="(None)")
+        self.macro_sched_enabled_var = tk.BooleanVar(value=False)
+        self.macro_sched_mode_var = tk.StringVar(value=SCHED_LABELS["interval"])
+        self.macro_sched_value_var = tk.StringVar(value="300")
+        self.macro_next_run_var = tk.StringVar(value="Off")
+        self.macro_rec_move_var = tk.BooleanVar(value=False)
+        self.macro_debug_log_var = tk.BooleanVar(value=False)
+        self.macro_global_hk_var = tk.StringVar(value="Rec: F11 · Stop All: Ctrl+Shift+F12")
+
+        self.macros: list[Macro] = []
+        self.macro_settings: dict = dict(DEFAULT_MACRO_SETTINGS)
+        self._selected_macro_id: str | None = None
+        self._macro_ui_loading = False
+        self._macro_save_blocked = False
+        self._macro_poll_id = None
+        self._macro_sched_id = None
+        self._recorder_queue: queue.Queue[MacroStep] = queue.Queue()
+        self._recording_target_macro_id: str | None = None
+        self._recorded_live_count = 0
+
+        self.macro_storage = MacroStorage(app_config.MACROS_FILE)
+        self.macro_scheduler = MacroScheduler()
+        self.macro_engine = MacroEngine(
+            win_utils=self.win_utils,
+            debug_log_path=app_config.MACRO_DEBUG_LOG,
+            debug_enabled=False,
+        )
+        self.input_recorder = InputRecorder(
+            win_utils=self.win_utils,
+            on_step=self._on_recorder_step_threadsafe,
+        )
+
+    def _start_macro_subsystem(self):
+        """Load macros.json, sync UI, reload global hotkeys, and start poll/scheduler timers."""
+        self._load_macros_from_disk()
+        self._sync_macro_ui()
+        self._reload_all_hotkeys()
+        self._schedule_macro_poll()
+        self._schedule_macro_scheduler_tick()
+
+    def _load_macros_from_disk(self):
+        self._macro_save_blocked = False
+        try:
+            loaded, settings = self.macro_storage.load()
+            self.macros = loaded
+            self.macro_settings = settings
+            self.macro_rec_move_var.set(bool(settings.get("record_mouse_move", False)))
+            self.macro_debug_log_var.set(bool(settings.get("debug_log", False)))
+            self.macro_engine.configure_debug_log(
+                app_config.MACRO_DEBUG_LOG, bool(settings.get("debug_log", False))
+            )
+            self._update_global_hk_label()
+            self.macro_scheduler.arm(self.macros, time.time())
+            if self.macros:
+                self._selected_macro_id = self.macros[0].id
+            else:
+                self._selected_macro_id = None
+        except (CorruptMacroFileError, SchemaVersionError) as exc:
+            self._macro_save_blocked = True
+            self.macros = []
+            self._selected_macro_id = None
+            msg = f"Macros load blocked (file preserved): {exc}"
+            self.macro_status_var.set(msg)
+            self._append_log(f"[Macros] {msg}")
+        except Exception as exc:
+            self._macro_save_blocked = True
+            self.macros = []
+            self._selected_macro_id = None
+            msg = f"Failed to load macros.json: {exc}"
+            self.macro_status_var.set(msg)
+            self._append_log(f"[Macros] {msg}")
+
+    def _save_macros_to_disk(self) -> bool:
+        if self._macro_save_blocked:
+            self._set_status("Macros saving is blocked to protect macros.json (fix or replace file first).", log=True)
+            return False
+        try:
+            self.macro_storage.save(self.macros, self.macro_settings)
+            return True
+        except (CorruptMacroFileError, SchemaVersionError, OSError, ValueError) as exc:
+            self._set_status(f"Failed to save macros: {exc}", log=True)
+            return False
+
+    def _update_global_hk_label(self):
+        rec = self.macro_settings.get("record_hotkey") or "None"
+        stop = self.macro_settings.get("emergency_stop_hotkey") or "None"
+        self.macro_global_hk_var.set(f"Rec: {rec} · Stop All: {stop}")
+        if hasattr(self, "macros_view"):
+            rec_lbl = f"● Record ({rec})" if rec != "None" else "● Record"
+            if not self.input_recorder.is_recording:
+                self.macros_view.rec_btn.configure(text=rec_lbl)
+
+    def _get_selected_macro(self) -> Macro | None:
+        if not self._selected_macro_id:
+            return None
+        for m in self.macros:
+            if m.id == self._selected_macro_id:
+                return m
+        return None
+
+    def _macro_display_names(self) -> list[str]:
+        return [f"{m.name} ({len(m.steps)} steps)" for m in self.macros]
+
+    def _sync_macro_ui(self, select_step: int | None = None):
+        if not hasattr(self, "macros_view"):
+            return
+        self._macro_ui_loading = True
+        try:
+            names = self._macro_display_names()
+            self.macros_view.macro_cb.configure(values=names)
+            m = self._get_selected_macro()
+            if m is None and self.macros:
+                m = self.macros[0]
+                self._selected_macro_id = m.id
+            if m is None:
+                self.macro_select_var.set("")
+                self.macros_view.refresh_steps([])
+                self.macros_view.set_accounts_row_visible(False)
+                self.macro_hotkey_var.set("(None)")
+                self.macro_next_run_var.set("Off")
+                return
+
+            idx = next((i for i, x in enumerate(self.macros) if x.id == m.id), 0)
+            self.macro_select_var.set(names[idx])
+            self.macro_mode_var.set(DELIVERY_LABELS.get(m.delivery_mode, DELIVERY_LABELS["foreground"]))
+            self.macro_scope_var.set(SCOPE_LABELS.get(m.target_scope, SCOPE_LABELS["all"]))
+            self.macro_coord_var.set(COORD_LABELS.get(m.coord_mode, COORD_LABELS["relative"]))
+            self.macro_accounts_var.set(", ".join(m.target_accounts))
+            self.macros_view.set_accounts_row_visible(m.target_scope == "accounts")
+
+            self.macro_loop_mode_var.set(LOOP_LABELS.get(m.loop_mode, LOOP_LABELS["once"]))
+            self.macro_loop_count_var.set(str(m.loop_count))
+            self.macro_loop_delay_var.set(str(m.loop_delay_ms))
+            self.macro_loop_jitter_var.set(str(m.loop_jitter_ms))
+            self.macro_speed_var.set(f"{m.speed:g}")
+            self.macro_hotkey_var.set(m.hotkey or "(None)")
+
+            self.macro_sched_enabled_var.set(m.schedule.enabled)
+            self.macro_sched_mode_var.set(SCHED_LABELS.get(m.schedule.mode, SCHED_LABELS["interval"]))
+            if m.schedule.mode == "daily":
+                self.macro_sched_value_var.set(m.schedule.daily_time)
+            else:
+                self.macro_sched_value_var.set(str(m.schedule.interval_sec))
+            self.macro_next_run_var.set(self.macro_scheduler.format_next_run(m, time.time()))
+
+            self.macros_view.refresh_steps(m.steps, select_index=select_step)
+        finally:
+            self._macro_ui_loading = False
+        self._update_macro_pill_and_buttons()
+
+    def _on_macro_selected(self):
+        if self._macro_ui_loading:
+            return
+        idx = self.macros_view.macro_cb.current()
+        if 0 <= idx < len(self.macros):
+            self._selected_macro_id = self.macros[idx].id
+            self._sync_macro_ui()
+
+    def _on_macro_config_changed(self):
+        if self._macro_ui_loading:
+            return
+        m = self._get_selected_macro()
+        if m is None:
+            return
+        try:
+            mode = DELIVERY_FROM_LABEL.get(self.macro_mode_var.get(), "foreground")
+            scope = SCOPE_FROM_LABEL.get(self.macro_scope_var.get(), "all")
+            coord = COORD_FROM_LABEL.get(self.macro_coord_var.get(), "relative")
+            loop_mode = LOOP_FROM_LABEL.get(self.macro_loop_mode_var.get(), "once")
+            loop_count = int(self.macro_loop_count_var.get().strip() or "1")
+            loop_delay = int(self.macro_loop_delay_var.get().strip() or "0")
+            loop_jitter = int(self.macro_loop_jitter_var.get().strip() or "0")
+            speed = float(self.macro_speed_var.get().strip() or "1.0")
+            accs = [a.strip() for a in self.macro_accounts_var.get().split(",") if a.strip()]
+
+            sched_enabled = bool(self.macro_sched_enabled_var.get())
+            sched_mode = SCHED_FROM_LABEL.get(self.macro_sched_mode_var.get(), "interval")
+            raw_sched = self.macro_sched_value_var.get().strip()
+            if sched_mode == "daily":
+                daily_t = raw_sched if ":" in raw_sched else m.schedule.daily_time
+                sched = MacroSchedule(
+                    enabled=sched_enabled,
+                    mode="daily",
+                    interval_sec=m.schedule.interval_sec,
+                    daily_time=daily_t,
+                )
+            else:
+                interval_s = int(raw_sched) if raw_sched.isdigit() else m.schedule.interval_sec
+                sched = MacroSchedule(
+                    enabled=sched_enabled,
+                    mode="interval",
+                    interval_sec=interval_s,
+                    daily_time=m.schedule.daily_time,
+                )
+
+            updated = Macro(
+                id=m.id,
+                name=m.name,
+                enabled=m.enabled,
+                delivery_mode=mode,
+                target_scope=scope,
+                target_accounts=accs,
+                coord_mode=coord,
+                loop_mode=loop_mode,
+                loop_count=loop_count,
+                loop_delay_ms=loop_delay,
+                loop_jitter_ms=loop_jitter,
+                speed=speed,
+                hotkey=m.hotkey,
+                schedule=sched,
+                steps=list(m.steps),
+            )
+        except ValueError as exc:
+            self.macro_status_var.set(f"Invalid setting: {exc}")
+            self._sync_macro_ui()
+            return
+
+        # Replace macro in list
+        for i, existing in enumerate(self.macros):
+            if existing.id == m.id:
+                self.macros[i] = updated
+                break
+        if updated.schedule.mode != m.schedule.mode or updated.schedule.interval_sec != m.schedule.interval_sec:
+            self.macro_scheduler.reset(updated.id)
+            self.macro_scheduler.arm([updated], time.time())
+        self._save_macros_to_disk()
+        self._sync_macro_ui()
+
+    def _on_macro_global_setting_changed(self):
+        if self._macro_ui_loading:
+            return
+        self.macro_settings["record_mouse_move"] = bool(self.macro_rec_move_var.get())
+        dbg = bool(self.macro_debug_log_var.get())
+        self.macro_settings["debug_log"] = dbg
+        self.macro_engine.configure_debug_log(app_config.MACRO_DEBUG_LOG, dbg)
+        self._save_macros_to_disk()
+        self._set_status(f"Macro debug log {'enabled' if dbg else 'disabled'}.", log=False)
+
+    # -----------------------------
+    # Macro Profile CRUD & Import/Export
+    # -----------------------------
+    def _macro_new(self):
+        name = ask_string(self, "New Macro", "Macro name:", initialvalue=f"Macro {len(self.macros) + 1}")
+        if not name or not name.strip():
+            return
+        m = Macro(name=name.strip(), delivery_mode="foreground", steps=[])
+        self.macros.append(m)
+        self._selected_macro_id = m.id
+        self._save_macros_to_disk()
+        self._sync_macro_ui()
+        self._set_status(f"Created macro '{m.name}'.", log=True)
+
+    def _macro_duplicate(self):
+        m = self._get_selected_macro()
+        if m is None:
+            return
+        cloned_dict = copy.deepcopy(m.to_dict())
+        cloned_dict["id"] = ""
+        cloned_dict["name"] = f"{m.name} (Copy)"
+        cloned_dict["hotkey"] = ""  # Avoid duplicate hotkey conflict
+        cloned = Macro.from_dict(cloned_dict)
+        self.macros.append(cloned)
+        self._selected_macro_id = cloned.id
+        self._save_macros_to_disk()
+        self._sync_macro_ui()
+        self._set_status(f"Duplicated macro '{m.name}'.", log=True)
+
+    def _macro_rename(self):
+        m = self._get_selected_macro()
+        if m is None:
+            return
+        name = ask_string(self, "Rename Macro", "New macro name:", initialvalue=m.name)
+        if not name or not name.strip():
+            return
+        m.name = name.strip()
+        self._save_macros_to_disk()
+        self._sync_macro_ui()
+
+    def _macro_delete(self):
+        m = self._get_selected_macro()
+        if m is None:
+            return
+        if not messagebox.askyesno("Delete Macro", f"Delete macro '{m.name}'?", parent=self):
+            return
+        self.macro_engine.stop_macro(m.id)
+        self.macros = [x for x in self.macros if x.id != m.id]
+        self.macro_scheduler.reset(m.id)
+        self._selected_macro_id = self.macros[0].id if self.macros else None
+        self._save_macros_to_disk()
+        self._reload_all_hotkeys()
+        self._sync_macro_ui()
+        self._set_status(f"Deleted macro '{m.name}'.", log=True)
+
+    def _macro_import(self):
+        path = filedialog.askopenfilename(
+            parent=self,
+            title="Import Macro JSON",
+            filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            imported = MacroStorage.import_macro(path, new_id=True)
+            # Clear colliding hotkeys on import
+            existing_hks = self._collect_reserved_hotkeys()
+            if imported.hotkey and imported.hotkey.lower() in {h.lower() for h in existing_hks}:
+                imported.hotkey = ""
+            self.macros.append(imported)
+            self._selected_macro_id = imported.id
+            self._save_macros_to_disk()
+            self._reload_all_hotkeys()
+            self._sync_macro_ui()
+            self._set_status(f"Imported macro '{imported.name}' ({len(imported.steps)} steps).", log=True)
+        except Exception as exc:
+            messagebox.showerror("Import Failed", str(exc), parent=self)
+
+    def _macro_export(self):
+        m = self._get_selected_macro()
+        if m is None:
+            return
+        safe_name = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in m.name) or "macro"
+        path = filedialog.asksaveasfilename(
+            parent=self,
+            title="Export Macro JSON",
+            initialfile=f"{safe_name}.json",
+            defaultextension=".json",
+            filetypes=[("JSON files", "*.json")],
+        )
+        if not path:
+            return
+        try:
+            MacroStorage.export_macro(m, path)
+            self._set_status(f"Exported '{m.name}' to {path}.", log=True)
+        except Exception as exc:
+            messagebox.showerror("Export Failed", str(exc), parent=self)
+
+    # -----------------------------
+    # Step Editor CRUD + Point Picker
+    # -----------------------------
+    def _pick_roblox_point(self):
+        hwnds = {info["hwnd"] for info in self.win_utils.get_roblox_window_info()}
+        return pick_point_once(allowed_hwnds=hwnds if hwnds else None, timeout_sec=15.0)
+
+    def _commit_steps_change(self, macro: Macro, new_steps: list[MacroStep], select_idx: int | None = None) -> bool:
+        try:
+            validate_steps(new_steps)
+        except ValueError as exc:
+            # Allow editing while constructing loop_start before adding loop_end? No — warn cleanly
+            # unless user intentionally adds loop_start; auto-pair loop_start + loop_end in UI!
+            messagebox.showwarning("Invalid Steps", str(exc), parent=self)
+            return False
+        macro.steps = new_steps
+        self._save_macros_to_disk()
+        self._sync_macro_ui(select_step=select_idx)
+        return True
+
+    def _macro_step_add(self):
+        m = self._get_selected_macro()
+        if m is None:
+            self._macro_new()
+            m = self._get_selected_macro()
+            if m is None:
+                return
+        step = ask_macro_step(self, initial_step=None, on_pick_point=self._pick_roblox_point)
+        if step is None:
+            return
+        sel = self.macros_view.get_selected_step_index()
+        insert_at = (sel + 1) if sel is not None else len(m.steps)
+        new_steps = list(m.steps)
+        if step.type == "loop_start":
+            # Auto-insert matching loop_end so step list stays valid immediately
+            new_steps.insert(insert_at, step)
+            new_steps.insert(insert_at + 1, MacroStep("loop_end", {}))
+        else:
+            new_steps.insert(insert_at, step)
+        self._commit_steps_change(m, new_steps, select_idx=insert_at)
+
+    def _macro_step_edit(self):
+        m = self._get_selected_macro()
+        if m is None:
+            return
+        idx = self.macros_view.get_selected_step_index()
+        if idx is None or not (0 <= idx < len(m.steps)):
+            return
+        edited = ask_macro_step(self, initial_step=m.steps[idx], on_pick_point=self._pick_roblox_point)
+        if edited is None:
+            return
+        new_steps = list(m.steps)
+        new_steps[idx] = edited
+        self._commit_steps_change(m, new_steps, select_idx=idx)
+
+    def _macro_step_duplicate(self):
+        m = self._get_selected_macro()
+        if m is None:
+            return
+        idx = self.macros_view.get_selected_step_index()
+        if idx is None or not (0 <= idx < len(m.steps)):
+            return
+        step = m.steps[idx]
+        if step.type in ("loop_start", "loop_end"):
+            messagebox.showinfo("Duplicate Step", "Duplicate non-loop steps or add a new loop_start block.", parent=self)
+            return
+        new_steps = list(m.steps)
+        new_steps.insert(idx + 1, MacroStep.from_dict(step.to_dict()))
+        self._commit_steps_change(m, new_steps, select_idx=idx + 1)
+
+    def _macro_step_move(self, delta: int):
+        m = self._get_selected_macro()
+        if m is None:
+            return
+        idx = self.macros_view.get_selected_step_index()
+        if idx is None:
+            return
+        target = idx + delta
+        if not (0 <= target < len(m.steps)):
+            return
+        new_steps = list(m.steps)
+        new_steps[idx], new_steps[target] = new_steps[target], new_steps[idx]
+        self._commit_steps_change(m, new_steps, select_idx=target)
+
+    def _macro_step_delete(self):
+        m = self._get_selected_macro()
+        if m is None:
+            return
+        idx = self.macros_view.get_selected_step_index()
+        if idx is None or not (0 <= idx < len(m.steps)):
+            return
+        new_steps = list(m.steps)
+        removed = new_steps[idx]
+        if removed.type in ("loop_start", "loop_end"):
+            # Delete matching pair together so loops stay balanced
+            from app.core.macro_model import build_loop_jump_map
+
+            jmap = build_loop_jump_map(m.steps)
+            partner = jmap.get(idx)
+            indices = sorted({idx, partner} if partner is not None else {idx}, reverse=True)
+            for i in indices:
+                new_steps.pop(i)
+        else:
+            new_steps.pop(idx)
+        next_sel = min(idx, len(new_steps) - 1) if new_steps else None
+        self._commit_steps_change(m, new_steps, select_idx=next_sel)
+
+    def _macro_steps_clear(self):
+        m = self._get_selected_macro()
+        if m is None or not m.steps:
+            return
+        if not messagebox.askyesno("Clear Steps", f"Clear all {len(m.steps)} steps from '{m.name}'?", parent=self):
+            return
+        self._commit_steps_change(m, [], select_idx=None)
+
+    def _macro_pick_click_step(self):
+        """Quickly pick a point on Roblox and append a mouse_click step."""
+        m = self._get_selected_macro()
+        if m is None:
+            self._macro_new()
+            m = self._get_selected_macro()
+            if m is None:
+                return
+        self.macro_status_var.set("Click inside a Roblox window to capture point (Esc cancels)…")
+
+        def worker():
+            picked = self._pick_roblox_point()
+
+            def finish():
+                if not picked:
+                    self.macro_status_var.set("Pick Point cancelled or timed out.")
+                    return
+                step = MacroStep(
+                    "mouse_click",
+                    {
+                        "button": "left",
+                        "x": picked["x"],
+                        "y": picked["y"],
+                        "rx": picked["rx"],
+                        "ry": picked["ry"],
+                        "clicks": 1,
+                        "hold_ms": 40,
+                    },
+                )
+                sel = self.macros_view.get_selected_step_index()
+                insert_at = (sel + 1) if sel is not None else len(m.steps)
+                new_steps = list(m.steps)
+                new_steps.insert(insert_at, step)
+                self._commit_steps_change(m, new_steps, select_idx=insert_at)
+                self.macro_status_var.set(
+                    f"Added click ({picked['x']}, {picked['y']}) [{picked['rx']:.2f}, {picked['ry']:.2f}]"
+                )
+
+            self.after(0, finish)
+
+        threading.Thread(target=worker, daemon=True, name="MacroQuickPick").start()
+
+    # -----------------------------
+    # Hotkeys Integration
+    # -----------------------------
+    def _collect_reserved_hotkeys(self, exclude_macro_id: str | None = None) -> set[str]:
+        res = set(LAUNCHER_HOTKEY_NAMES)
+        for k in ("record_hotkey", "emergency_stop_hotkey"):
+            v = self.macro_settings.get(k)
+            if v:
+                res.add(v)
+        for m in self.macros:
+            if m.id != exclude_macro_id and m.hotkey:
+                res.add(m.hotkey)
+        return res
+
+    def _macro_set_hotkey(self):
+        m = self._get_selected_macro()
+        if m is None:
+            return
+        reserved = self._collect_reserved_hotkeys(exclude_macro_id=m.id)
+        chosen = ask_hotkey(
+            self,
+            title=f"Hotkey for {m.name}",
+            initial_hotkey=m.hotkey,
+            reserved_hotkeys=reserved,
+        )
+        if chosen is None:
+            return
+        m.hotkey = chosen
+        self._save_macros_to_disk()
+        self._reload_all_hotkeys()
+        self._sync_macro_ui()
+
+    def _build_all_hotkey_bindings(self) -> tuple[dict, dict[int, str]]:
+        """Combine existing launcher hotkeys (IDs 1..6) + Macro hotkeys (IDs 100+)."""
+        bindings: dict = {
+            1: (0x73, lambda: self.after(0, lambda: self._trim_ram(show_toast=True))),
+            2: (0x75, lambda: self.after(0, lambda: self._arrange_tiny_windows(show_toast=True))),
+            3: (0x76, lambda: self.after(0, lambda: self._arrange_windows(show_toast=True))),
+            4: (0x77, lambda: self.after(0, self._toggle_launcher_window)),
+            5: (0x78, lambda: self.after(0, lambda: self._minimize_all(show_toast=True))),
+            6: (0x79, lambda: self.after(0, lambda: self._restore_all(show_toast=True))),
+        }
+        labels: dict[int, str] = {
+            1: "F4 (Trim)",
+            2: "F6 (Tiny)",
+            3: "F7 (Grid)",
+            4: "F8 (Show/Hide)",
+            5: "F9 (Min)",
+            6: "F10 (Restore)",
+        }
+
+        rec_hk = self.macro_settings.get("record_hotkey", "F11")
+        if rec_hk:
+            try:
+                mods, vk = parse_hotkey(rec_hk)
+                bindings[100] = (mods | MOD_NOREPEAT, vk, lambda: self.after(0, self._toggle_macro_record))
+                labels[100] = f"{rec_hk} (Record)"
+            except ValueError:
+                pass
+
+        stop_hk = self.macro_settings.get("emergency_stop_hotkey", "Ctrl+Shift+F12")
+        if stop_hk:
+            try:
+                mods, vk = parse_hotkey(stop_hk)
+                # Emergency Stop runs stop_all() DIRECTLY on the hotkey thread without waiting on Tk!
+                def _emergency_cb():
+                    count = self.macro_engine.stop_all(wait_timeout=0.0)
+                    self.after(0, lambda c=count: self._on_emergency_stop_ui(c))
+
+                bindings[101] = (mods | MOD_NOREPEAT, vk, _emergency_cb)
+                labels[101] = f"{stop_hk} (Emergency Stop)"
+            except ValueError:
+                pass
+
+        for idx, m in enumerate(self.macros):
+            if not m.hotkey:
+                continue
+            try:
+                mods, vk = parse_hotkey(m.hotkey)
+                hk_id = 200 + idx
+                bindings[hk_id] = (
+                    mods | MOD_NOREPEAT,
+                    vk,
+                    lambda mid=m.id: self.after(0, lambda: self._toggle_macro_by_id(mid)),
+                )
+                labels[hk_id] = f"{m.hotkey} ({m.name})"
+            except ValueError:
+                pass
+
+        return bindings, labels
+
+    def _reload_all_hotkeys(self):
+        bindings, labels = self._build_all_hotkey_bindings()
+        self._hotkey_labels = labels
+        _, failed = self.hotkey_mgr.reload(bindings)
+        if self.hotkeys_var.get() and failed:
+            failed_names = ", ".join(labels.get(i, str(i)) for i in failed)
+            self._append_log(f"[Hotkeys] Could not register: {failed_names}")
+
+    # -----------------------------
+    # Execution, Recording & Test Input
+    # -----------------------------
+    def _macro_run_selected(self):
+        m = self._get_selected_macro()
+        if m is None:
+            self.macro_status_var.set("Create or select a macro first.")
+            return
+        ok, msg = self.macro_engine.start_macro(m, accounts=self.accounts)
+        self.macro_status_var.set(msg)
+        self._set_status(msg, log=True)
+        self._update_macro_pill_and_buttons()
+
+    def _macro_stop_selected(self):
+        m = self._get_selected_macro()
+        if m is None:
+            return
+        if self.macro_engine.stop_macro(m.id):
+            msg = f"Stopped '{m.name}'."
+            self.macro_status_var.set(msg)
+            self._set_status(msg, log=True)
+        else:
+            self.macro_status_var.set(f"'{m.name}' is not running.")
+        self._update_macro_pill_and_buttons()
+
+    def _toggle_macro_by_id(self, macro_id: str):
+        m = next((x for x in self.macros if x.id == macro_id), None)
+        if m is None:
+            return
+        if self.macro_engine.is_running(m.id):
+            self.macro_engine.stop_macro(m.id)
+            self._show_toast(f"Macro stopped: {m.name}", duration_ms=1100)
+            self._set_status(f"Hotkey stopped macro '{m.name}'.", log=True)
+        else:
+            ok, msg = self.macro_engine.start_macro(m, accounts=self.accounts)
+            self._show_toast(msg, duration_ms=1200)
+            self._set_status(msg, log=True)
+        self._update_macro_pill_and_buttons()
+
+    def _macro_emergency_stop(self):
+        count = self.macro_engine.stop_all(wait_timeout=0.0)
+        if self.input_recorder.is_recording:
+            self._toggle_macro_record()
+        self._on_emergency_stop_ui(count)
+
+    def _on_emergency_stop_ui(self, count: int):
+        msg = f"Emergency Stop: halted {count} macro(s) & released held keys." if count else "Emergency Stop: no macros running."
+        self.macro_status_var.set(msg)
+        self._set_status(msg, log=True)
+        self._show_toast("All macros stopped" if count else "No macros running", duration_ms=1200)
+        self._update_macro_pill_and_buttons()
+
+    def _on_recorder_step_threadsafe(self, step: MacroStep):
+        # Never touch Tk from recorder worker thread — push to queue polled by Tk
+        self._recorder_queue.put(step)
+
+    def _toggle_macro_record(self):
+        if self.input_recorder.is_recording:
+            steps = self.input_recorder.stop()
+            # Drain any live-counter queue entries
+            while not self._recorder_queue.empty():
+                try:
+                    self._recorder_queue.get_nowait()
+                except queue.Empty:
+                    break
+            target_id = self._recording_target_macro_id
+            self._recording_target_macro_id = None
+            m = next((x for x in self.macros if x.id == target_id), None) or self._get_selected_macro()
+            if m is not None and steps:
+                m.steps.extend(steps)
+                self._save_macros_to_disk()
+                self._sync_macro_ui(select_step=len(m.steps) - 1)
+            msg = f"Recording stopped: captured {len(steps)} step(s)."
+            self.macro_status_var.set(msg)
+            self._set_status(msg, log=True)
+            self._show_toast(msg, duration_ms=1200)
+            self._update_global_hk_label()
+            self._update_macro_pill_and_buttons()
+            return
+
+        # Start recording
+        m = self._get_selected_macro()
+        if m is None:
+            m = Macro(name="Recorded Macro", delivery_mode="foreground", steps=[])
+            self.macros.append(m)
+            self._selected_macro_id = m.id
+            self._save_macros_to_disk()
+            self._sync_macro_ui()
+
+        windows = self.win_utils.get_roblox_window_info()
+        if not windows:
+            msg = "No visible Roblox window found to record against."
+            self.macro_status_var.set(msg)
+            self._set_status(msg, log=True)
+            return
+
+        # Prefer currently foreground Roblox window, else first visible
+        fg = int(self.win_utils.user32.GetForegroundWindow() or 0) if self.win_utils.is_windows else 0
+        target_info = next((w for w in windows if w["hwnd"] == fg), windows[0])
+        ignored = set(DEFAULT_IGNORED_HOTKEYS) | self._collect_reserved_hotkeys()
+        rec_hk = self.macro_settings.get("record_hotkey", "F11")
+        self._recorded_live_count = 0
+        self._recording_target_macro_id = m.id
+
+        ok = self.input_recorder.start(
+            target_info["hwnd"],
+            record_hotkey=rec_hk,
+            ignored_hotkeys=ignored,
+            record_mouse_move=bool(self.macro_settings.get("record_mouse_move", False)),
+        )
+        if not ok:
+            self._recording_target_macro_id = None
+            msg = self.input_recorder._start_error or "Could not start input recorder."
+            self.macro_status_var.set(msg)
+            self._set_status(msg, log=True)
+            return
+
+        msg = f"Recording on Roblox hwnd={target_info['hwnd']}… Press {rec_hk or 'Stop'} to finish."
+        self.macro_status_var.set(msg)
+        self._set_status(msg, log=True)
+        self._show_toast(f"Recording started ({rec_hk})", duration_ms=1200)
+        if hasattr(self, "macros_view"):
+            self.macros_view.rec_btn.configure(text=f"■ Stop Rec ({rec_hk})")
+        self._update_macro_pill_and_buttons()
+
+    def _macro_test_input(self):
+        """Run selected step once (or safe 2x Esc probe) on target Roblox window."""
+        m = self._get_selected_macro()
+        mode = m.delivery_mode if m else DELIVERY_FROM_LABEL.get(self.macro_mode_var.get(), "foreground")
+        coord_mode = m.coord_mode if m else "relative"
+        scope = m.target_scope if m else "all"
+        target_accs = list(m.target_accounts) if m else []
+
+        sel_idx = self.macros_view.get_selected_step_index() if hasattr(self, "macros_view") else None
+        if m and sel_idx is not None and 0 <= sel_idx < len(m.steps) and m.steps[sel_idx].type not in ("loop_start", "loop_end"):
+            test_steps = [MacroStep.from_dict(m.steps[sel_idx].to_dict())]
+            label = f"step #{sel_idx + 1} ({test_steps[0].type})"
+        else:
+            # Safe 2x Esc probe so Roblox menu opens & closes cleanly
+            test_steps = [
+                MacroStep("key_tap", {"key": "Esc", "hold_ms": 40}),
+                MacroStep("wait", {"ms": 120}),
+                MacroStep("key_tap", {"key": "Esc", "hold_ms": 40}),
+            ]
+            label = "2x Esc probe"
+
+        probe_macro = Macro(
+            id=f"__probe_{int(time.time() * 1000)}",
+            name=f"Test ({label})",
+            delivery_mode=mode,
+            target_scope=scope,
+            target_accounts=target_accs,
+            coord_mode=coord_mode,
+            loop_mode="once",
+            steps=test_steps,
+        )
+        ok, msg = self.macro_engine.start_macro(probe_macro, accounts=self.accounts)
+        if ok and mode == "background":
+            msg += " (Note: Roblox ignores PostMessageW in background; switch to Foreground if no effect.)"
+        self.macro_status_var.set(msg)
+        self._set_status(msg, log=True)
+
+    # -----------------------------
+    # Timers & Shutdown (Tk main thread only)
+    # -----------------------------
+    def _schedule_macro_poll(self):
+        self._cancel_macro_poll()
+        self._macro_poll_id = self.after(100, self._poll_macro_events)
+
+    def _cancel_macro_poll(self):
+        if self._macro_poll_id:
+            try:
+                self.after_cancel(self._macro_poll_id)
+            except Exception:
+                pass
+            self._macro_poll_id = None
+
+    def _poll_macro_events(self):
+        self._macro_poll_id = None
+        try:
+            # 1) Live recorder step counter updates
+            rec_added = 0
+            while True:
+                try:
+                    self._recorder_queue.get_nowait()
+                    rec_added += 1
+                except queue.Empty:
+                    break
+            if rec_added and self.input_recorder.is_recording:
+                self._recorded_live_count += rec_added
+                self.macro_status_var.set(f"Recording… {self._recorded_live_count} step(s) captured")
+
+            # 2) Engine status events
+            events = self.macro_engine.drain_events()
+            for ev in events:
+                kind = ev.get("event")
+                if kind == "progress":
+                    m = next((x for x in self.macros if x.id == ev.get("macro_id")), None)
+                    if m:
+                        self.macro_status_var.set(
+                            f"Running '{m.name}' · loop #{ev.get('loop', 1)} · hwnd={ev.get('hwnd')}"
+                        )
+                elif kind == "warning":
+                    self._append_log(f"[Macros] Warning (hwnd={ev.get('hwnd')}): {ev.get('message')}")
+                elif kind == "error":
+                    msg = f"Macro error (hwnd={ev.get('hwnd')}): {ev.get('error')}"
+                    self.macro_status_var.set(msg)
+                    self._append_log(f"[Macros] {msg}")
+                elif kind == "finished":
+                    name = ev.get("name", "")
+                    if name and not str(ev.get("macro_id", "")).startswith("__probe_"):
+                        self.macro_status_var.set(f"Finished '{name}'.")
+                        self._append_log(f"[Macros] Finished '{name}'.")
+            if events or rec_added:
+                self._update_macro_pill_and_buttons()
+        finally:
+            self._macro_poll_id = self.after(100, self._poll_macro_events)
+
+    def _schedule_macro_scheduler_tick(self):
+        self._cancel_macro_scheduler_tick()
+        self._macro_sched_id = self.after(1000, self._tick_macro_scheduler)
+
+    def _cancel_macro_scheduler_tick(self):
+        if self._macro_sched_id:
+            try:
+                self.after_cancel(self._macro_sched_id)
+            except Exception:
+                pass
+            self._macro_sched_id = None
+
+    def _tick_macro_scheduler(self):
+        self._macro_sched_id = None
+        try:
+            now = time.time()
+            running = self.macro_engine.running_macro_ids()
+            due_macros = self.macro_scheduler.due(self.macros, now, running_ids=running)
+            for m in due_macros:
+                ok, msg = self.macro_engine.start_macro(m, accounts=self.accounts)
+                self._append_log(f"[Macro Schedule] {msg}")
+            sel = self._get_selected_macro()
+            if sel is not None:
+                self.macro_next_run_var.set(self.macro_scheduler.format_next_run(sel, now))
+        finally:
+            self._macro_sched_id = self.after(1000, self._tick_macro_scheduler)
+
+    def _update_macro_pill_and_buttons(self):
+        running = self.macro_engine.running_macro_ids()
+        rec = self.input_recorder.is_recording
+        active = bool(running) or rec
+        if hasattr(self, "pill_macro") and hasattr(self, "_icons"):
+            try:
+                if active:
+                    self.pill_macro.configure(
+                        image=self._icons["macro_on"],
+                        bg="#b45309" if rec else "#0f766e",
+                        highlightbackground="#b45309" if rec else "#0f766e",
+                    )
+                else:
+                    self.pill_macro.configure(
+                        image=self._icons["macro_off"],
+                        bg=app_config.THEME["surface"],
+                        highlightbackground=app_config.THEME["border"],
+                    )
+            except tk.TclError:
+                pass
+
+    def _shutdown_macros(self):
+        self._cancel_macro_poll()
+        self._cancel_macro_scheduler_tick()
+        try:
+            if self.input_recorder.is_recording:
+                self.input_recorder.stop()
+        except Exception:
+            pass
+        try:
+            self.macro_engine.close()
+        except Exception:
+            pass

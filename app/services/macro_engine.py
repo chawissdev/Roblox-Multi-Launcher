@@ -345,8 +345,8 @@ class MacroEngine:
                 stop_event=stop_event,
             )
 
-            if macro.delivery_mode == "foreground":
-                # Round-robin one iteration per window per turn so no window starves (H4)
+            if macro.delivery_mode == "foreground" and len(hwnds) > 1:
+                # Multi-window foreground: round-robin 1 iteration per window per turn so none starves (H4)
                 t = threading.Thread(
                     target=self._run_foreground_group,
                     args=(macro, hwnds, jump_map, handle),
@@ -355,6 +355,8 @@ class MacroEngine:
                 )
                 handle.threads.append(t)
             else:
+                # Single-window FG keeps one continuous session (no focus flicker between loops, N2);
+                # BG runs one concurrent worker per window.
                 for hwnd in hwnds:
                     t = threading.Thread(
                         target=self._run_window_worker,
