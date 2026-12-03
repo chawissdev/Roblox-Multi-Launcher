@@ -1,0 +1,566 @@
+"""Pure-ctypes Windows Low-Level Keyboard/Mouse Recorder + Point Picker.
+
+Design invariants:
+- Hook callbacks (`WH_KEYBOARD_LL`, `WH_MOUSE_LL`) are stored on `self` so Python's
+  GC can never free an active `CFUNCTYPE` trampoline.
+- Exact 64-bit Win32 types (`LRESULT`/`LPARAM` as `c_ssize_t`, `WPARAM` as `c_size_t`).
+- Hook callbacks only copy primitive ints into a `queue.Queue` and immediately call
+  `CallNextHookEx`, preventing `LowLevelHooksTimeout` stalls.
+- Injected events (`LLKHF_INJECTED`, `LLMHF_INJECTED`) and the record-toggle hotkey
+  (down & up) are filtered out.
+- Per-thread `PER_MONITOR_AWARE_V2` runs inside hook/conversion paths so scaled displays
+  (125%/150%) report exact client coordinates without changing Tk UI scaling.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import ctypes.wintypes as wintypes
+import logging
+import queue
+import sys
+import threading
+import time
+from typing import Callable
+
+from app.core.macro_model import (
+    MOD_ALT,
+    MOD_CONTROL,
+    MOD_SHIFT,
+    MOD_WIN,
+    MacroStep,
+    clamp_unit,
+    name_from_vk,
+    parse_hotkey,
+)
+from app.system.bg_input import per_monitor_dpi_v2
+
+logger = logging.getLogger(__name__)
+
+WH_KEYBOARD_LL = 13
+WH_MOUSE_LL = 14
+WM_QUIT = 0x0012
+
+WM_KEYDOWN = 0x0100
+WM_KEYUP = 0x0101
+WM_SYSKEYDOWN = 0x0104
+WM_SYSKEYUP = 0x0105
+
+WM_MOUSEMOVE = 0x0200
+WM_LBUTTONDOWN = 0x0201
+WM_LBUTTONUP = 0x0202
+WM_RBUTTONDOWN = 0x0204
+WM_RBUTTONUP = 0x0205
+WM_MBUTTONDOWN = 0x0207
+WM_MBUTTONUP = 0x0208
+WM_MOUSEWHEEL = 0x020A
+
+LLKHF_LOWER_IL_INJECTED = 0x00000002
+LLKHF_INJECTED = 0x00000010
+LLMHF_INJECTED = 0x00000001
+LLMHF_LOWER_IL_INJECTED = 0x00000002
+
+GA_ROOT = 2
+
+_MOD_VK_MAP = {
+    0x10: MOD_SHIFT,
+    0xA0: MOD_SHIFT,
+    0xA1: MOD_SHIFT,
+    0x11: MOD_CONTROL,
+    0xA2: MOD_CONTROL,
+    0xA3: MOD_CONTROL,
+    0x12: MOD_ALT,
+    0xA4: MOD_ALT,
+    0xA5: MOD_ALT,
+    0x5B: MOD_WIN,
+    0x5C: MOD_WIN,
+}
+
+
+if sys.platform == "win32":
+    LRESULT = ctypes.c_ssize_t
+    WPARAM = ctypes.c_size_t
+    LPARAM = ctypes.c_ssize_t
+    HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, WPARAM, LPARAM)
+
+    class _POINT(ctypes.Structure):
+        _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
+
+    class _RECT(ctypes.Structure):
+        _fields_ = [
+            ("left", wintypes.LONG),
+            ("top", wintypes.LONG),
+            ("right", wintypes.LONG),
+            ("bottom", wintypes.LONG),
+        ]
+
+    class _KBDLLHOOKSTRUCT(ctypes.Structure):
+        _fields_ = [
+            ("vkCode", wintypes.DWORD),
+            ("scanCode", wintypes.DWORD),
+            ("flags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ctypes.c_size_t),
+        ]
+
+    class _MSLLHOOKSTRUCT(ctypes.Structure):
+        _fields_ = [
+            ("pt", _POINT),
+            ("mouseData", wintypes.DWORD),
+            ("flags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ctypes.c_size_t),
+        ]
+
+
+def signed_high_word(dword: int) -> int:
+    """Extract signed 16-bit high word (used for mouse wheel delta in MSLLHOOKSTRUCT.mouseData)."""
+    hi = (int(dword) >> 16) & 0xFFFF
+    return hi - 0x10000 if hi >= 0x8000 else hi
+
+
+class RawEventConverter:
+    """Pure-Python converter from raw hook events into normalized `MacroStep` objects.
+
+    Decoupled from Win32 hooks so every filtering/coordinate/timing rule can be unit-tested.
+    """
+
+    def __init__(
+        self,
+        *,
+        record_hotkey: str = "F11",
+        record_mouse_move: bool = False,
+        move_throttle_ms: int = 40,
+        min_wait_ms: int = 15,
+        screen_to_client_fn: Callable[[int, int, int], tuple[int, int, int, int] | None] | None = None,
+        target_hwnd: int | None = None,
+    ):
+        self.record_mouse_move = bool(record_mouse_move)
+        self.move_throttle_ms = max(1, int(move_throttle_ms))
+        self.min_wait_ms = max(0, int(min_wait_ms))
+        self._screen_to_client_fn = screen_to_client_fn
+        self.target_hwnd = target_hwnd
+
+        if record_hotkey:
+            self._filter_mods, self._filter_vk = parse_hotkey(record_hotkey)
+        else:
+            self._filter_mods, self._filter_vk = 0, 0
+
+        self.steps: list[MacroStep] = []
+        self._held_mods = 0
+        self._filtered_vk_down = False
+        self._last_event_ts: float | None = None
+        self._last_move_ts: float = 0.0
+
+    def _append_step(self, step: MacroStep, ts: float) -> None:
+        if self._last_event_ts is not None:
+            delta_ms = int(round((ts - self._last_event_ts) * 1000.0))
+            if delta_ms >= self.min_wait_ms:
+                self.steps.append(MacroStep("wait", {"ms": delta_ms, "jitter_ms": 0}))
+        self._last_event_ts = ts
+        self.steps.append(step)
+
+    def feed_keyboard(self, msg: int, vk: int, flags: int, ts: float) -> MacroStep | None:
+        if flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED):
+            return None
+        if not (1 <= vk <= 0xFE):
+            return None
+
+        is_down = msg in (WM_KEYDOWN, WM_SYSKEYDOWN)
+        is_up = msg in (WM_KEYUP, WM_SYSKEYUP)
+        if not (is_down or is_up):
+            return None
+
+        mod_bit = _MOD_VK_MAP.get(vk, 0)
+        if mod_bit:
+            if is_down:
+                self._held_mods |= mod_bit
+            else:
+                self._held_mods &= ~mod_bit
+
+        # Filter out the record start/stop hotkey (both down and up)
+        if self._filter_vk and vk == self._filter_vk:
+            if is_down and (self._held_mods == self._filter_mods):
+                self._filtered_vk_down = True
+                return None
+            if is_up and (self._filtered_vk_down or self._held_mods == self._filter_mods):
+                self._filtered_vk_down = False
+                return None
+
+        key_name = name_from_vk(vk)
+        step = MacroStep("key_down" if is_down else "key_up", {"key": key_name})
+        self._append_step(step, ts)
+        return step
+
+    def feed_mouse(
+        self,
+        msg: int,
+        sx: int,
+        sy: int,
+        mouse_data: int,
+        flags: int,
+        ts: float,
+    ) -> MacroStep | None:
+        if flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED):
+            return None
+        if msg == WM_MOUSEMOVE:
+            if not self.record_mouse_move:
+                return None
+            if (ts - self._last_move_ts) * 1000.0 < self.move_throttle_ms:
+                return None
+
+        if self._screen_to_client_fn is None or not self.target_hwnd:
+            return None
+
+        mapped = self._screen_to_client_fn(self.target_hwnd, sx, sy)
+        if mapped is None:
+            return None
+        cx, cy, width, height = mapped
+        # Guard minimized / 0x0 windows and ignore clicks outside the target client area
+        if width <= 0 or height <= 0:
+            return None
+        if cx < 0 or cy < 0 or cx >= width or cy >= height:
+            return None
+
+        rx = clamp_unit(cx / max(1, width - 1) if width > 1 else 0.0)
+        ry = clamp_unit(cy / max(1, height - 1) if height > 1 else 0.0)
+
+        if msg == WM_MOUSEMOVE:
+            self._last_move_ts = ts
+            step = MacroStep("mouse_move", {"x": cx, "y": cy, "rx": round(rx, 4), "ry": round(ry, 4)})
+        elif msg in (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN):
+            btn = {WM_LBUTTONDOWN: "left", WM_RBUTTONDOWN: "right", WM_MBUTTONDOWN: "middle"}[msg]
+            step = MacroStep(
+                "mouse_down",
+                {"button": btn, "x": cx, "y": cy, "rx": round(rx, 4), "ry": round(ry, 4)},
+            )
+        elif msg in (WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP):
+            btn = {WM_LBUTTONUP: "left", WM_RBUTTONUP: "right", WM_MBUTTONUP: "middle"}[msg]
+            step = MacroStep(
+                "mouse_up",
+                {"button": btn, "x": cx, "y": cy, "rx": round(rx, 4), "ry": round(ry, 4)},
+            )
+        elif msg == WM_MOUSEWHEEL:
+            delta = signed_high_word(mouse_data)
+            if delta == 0:
+                return None
+            step = MacroStep(
+                "mouse_wheel",
+                {"delta": delta, "x": cx, "y": cy, "rx": round(rx, 4), "ry": round(ry, 4)},
+            )
+        else:
+            return None
+
+        self._append_step(step, ts)
+        return step
+
+
+def _setup_hook_winapi():
+    u32 = ctypes.WinDLL("user32", use_last_error=True)
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    k32.GetCurrentThreadId.argtypes = []
+    k32.GetCurrentThreadId.restype = wintypes.DWORD
+    k32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+    k32.GetModuleHandleW.restype = wintypes.HMODULE
+
+    u32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD]
+    u32.SetWindowsHookExW.restype = ctypes.c_void_p
+    u32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+    u32.UnhookWindowsHookEx.restype = wintypes.BOOL
+    u32.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, WPARAM, LPARAM]
+    u32.CallNextHookEx.restype = LRESULT
+    u32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+    u32.GetMessageW.restype = ctypes.c_int
+    u32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, WPARAM, LPARAM]
+    u32.PostThreadMessageW.restype = wintypes.BOOL
+    u32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(_RECT)]
+    u32.GetClientRect.restype = wintypes.BOOL
+    u32.ScreenToClient.argtypes = [wintypes.HWND, ctypes.POINTER(_POINT)]
+    u32.ScreenToClient.restype = wintypes.BOOL
+    u32.WindowFromPoint.argtypes = [_POINT]
+    u32.WindowFromPoint.restype = wintypes.HWND
+    u32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    u32.GetAncestor.restype = wintypes.HWND
+    u32.IsWindow.argtypes = [wintypes.HWND]
+    u32.IsWindow.restype = wintypes.BOOL
+    u32.IsIconic.argtypes = [wintypes.HWND]
+    u32.IsIconic.restype = wintypes.BOOL
+    if hasattr(u32, "SetThreadDpiAwarenessContext"):
+        u32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+        u32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+    return u32, k32
+
+
+class InputRecorder:
+    """Records keyboard and mouse actions targeted at a Roblox window."""
+
+    def __init__(self, win_utils=None, on_step: Callable[[MacroStep], None] | None = None):
+        self.win_utils = win_utils
+        self.on_step = on_step
+        self._running = False
+        self._hook_thread: threading.Thread | None = None
+        self._worker_thread: threading.Thread | None = None
+        self._hook_tid: int | None = None
+        self._ready = threading.Event()
+        self._stop_event = threading.Event()
+        self._raw_queue: queue.Queue = queue.Queue()
+        self._kb_proc = None
+        self._ms_proc = None
+        self._converter: RawEventConverter | None = None
+        self._u32 = None
+        self._k32 = None
+        self._start_error: str | None = None
+
+    @property
+    def is_recording(self) -> bool:
+        return self._running
+
+    def _map_screen_to_client(self, hwnd: int, sx: int, sy: int) -> tuple[int, int, int, int] | None:
+        if sys.platform != "win32" or self._u32 is None or not hwnd:
+            return None
+        with per_monitor_dpi_v2(self._u32):
+            if not self._u32.IsWindow(hwnd) or self._u32.IsIconic(hwnd):
+                return None
+            rect = _RECT()
+            if not self._u32.GetClientRect(hwnd, ctypes.byref(rect)):
+                return None
+            width = int(rect.right - rect.left)
+            height = int(rect.bottom - rect.top)
+            if width <= 0 or height <= 0:
+                return None
+            pt = _POINT(int(sx), int(sy))
+            if not self._u32.ScreenToClient(hwnd, ctypes.byref(pt)):
+                return None
+            return (int(pt.x), int(pt.y), width, height)
+
+    def start(
+        self,
+        target_hwnd: int,
+        *,
+        record_hotkey: str = "F11",
+        record_mouse_move: bool = False,
+        move_throttle_ms: int = 40,
+    ) -> bool:
+        if sys.platform != "win32":
+            self._start_error = "Input recording is only supported on Windows."
+            return False
+        if self._running:
+            return False
+        self._u32, self._k32 = _setup_hook_winapi()
+        self._start_error = None
+        self._raw_queue = queue.Queue()
+        self._stop_event.clear()
+        self._ready.clear()
+        self._converter = RawEventConverter(
+            record_hotkey=record_hotkey,
+            record_mouse_move=record_mouse_move,
+            move_throttle_ms=move_throttle_ms,
+            screen_to_client_fn=self._map_screen_to_client,
+            target_hwnd=int(target_hwnd),
+        )
+        self._running = True
+        self._worker_thread = threading.Thread(
+            target=self._process_loop, daemon=True, name="MacroRecorderWorker"
+        )
+        self._hook_thread = threading.Thread(
+            target=self._hook_loop, daemon=True, name="MacroRecorderHook"
+        )
+        self._worker_thread.start()
+        self._hook_thread.start()
+        self._ready.wait(timeout=2.0)
+        if self._start_error:
+            self.stop()
+            return False
+        return True
+
+    def _hook_loop(self):
+        u32, k32 = self._u32, self._k32
+        self._hook_tid = k32.GetCurrentThreadId()
+        kb_hook = None
+        ms_hook = None
+        with per_monitor_dpi_v2(u32):
+            def kb_cb(n_code, w_param, l_param):
+                if n_code >= 0 and l_param:
+                    kb = ctypes.cast(l_param, ctypes.POINTER(_KBDLLHOOKSTRUCT)).contents
+                    self._raw_queue.put_nowait(
+                        ("kb", int(w_param), int(kb.vkCode), int(kb.flags), time.monotonic())
+                    )
+                return u32.CallNextHookEx(None, n_code, w_param, l_param)
+
+            def ms_cb(n_code, w_param, l_param):
+                if n_code >= 0 and l_param:
+                    ms = ctypes.cast(l_param, ctypes.POINTER(_MSLLHOOKSTRUCT)).contents
+                    self._raw_queue.put_nowait(
+                        (
+                            "ms",
+                            int(w_param),
+                            int(ms.pt.x),
+                            int(ms.pt.y),
+                            int(ms.mouseData),
+                            int(ms.flags),
+                            time.monotonic(),
+                        )
+                    )
+                return u32.CallNextHookEx(None, n_code, w_param, l_param)
+
+            # Retain strong references on self so GC never frees active callbacks
+            self._kb_proc = HOOKPROC(kb_cb)
+            self._ms_proc = HOOKPROC(ms_cb)
+            try:
+                kb_hook = u32.SetWindowsHookExW(WH_KEYBOARD_LL, self._kb_proc, None, 0)
+                ms_hook = u32.SetWindowsHookExW(WH_MOUSE_LL, self._ms_proc, None, 0)
+                if not kb_hook or not ms_hook:
+                    self._start_error = "Failed to install Windows low-level input hooks."
+                    self._ready.set()
+                    return
+                self._ready.set()
+                msg = wintypes.MSG()
+                while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                    pass
+            finally:
+                if kb_hook:
+                    u32.UnhookWindowsHookEx(kb_hook)
+                if ms_hook:
+                    u32.UnhookWindowsHookEx(ms_hook)
+                self._kb_proc = None
+                self._ms_proc = None
+                self._hook_tid = None
+                self._ready.set()
+
+    def _process_loop(self):
+        conv = self._converter
+        while not self._stop_event.is_set() or not self._raw_queue.empty():
+            try:
+                item = self._raw_queue.get(timeout=0.05)
+            except queue.Empty:
+                continue
+            if conv is None:
+                continue
+            step = None
+            try:
+                if item[0] == "kb":
+                    _, msg, vk, flags, ts = item
+                    step = conv.feed_keyboard(msg, vk, flags, ts)
+                elif item[0] == "ms":
+                    _, msg, sx, sy, mdata, flags, ts = item
+                    step = conv.feed_mouse(msg, sx, sy, mdata, flags, ts)
+            except Exception:
+                logger.exception("Error converting raw hook event")
+            if step is not None and callable(self.on_step):
+                try:
+                    self.on_step(step)
+                except Exception:
+                    logger.exception("Error in recorder on_step callback")
+
+    def stop(self) -> list[MacroStep]:
+        """Stop recording, unhook on the hook thread, and return recorded steps."""
+        self._running = False
+        if sys.platform == "win32" and self._u32 is not None and self._hook_tid:
+            try:
+                self._u32.PostThreadMessageW(self._hook_tid, WM_QUIT, 0, 0)
+            except Exception:
+                pass
+        if self._hook_thread and self._hook_thread.is_alive():
+            self._hook_thread.join(timeout=2.0)
+        self._stop_event.set()
+        if self._worker_thread and self._worker_thread.is_alive():
+            self._worker_thread.join(timeout=2.0)
+        self._hook_thread = None
+        self._worker_thread = None
+        return list(self._converter.steps) if self._converter else []
+
+
+def pick_point_once(
+    target_hwnd: int | None = None,
+    *,
+    allowed_hwnds: set[int] | None = None,
+    timeout_sec: float = 15.0,
+) -> dict | None:
+    """Wait for a single left-click on `target_hwnd` (or any window in `allowed_hwnds`).
+
+    Pressing Esc or timing out cancels and returns None.
+    Returns dict `{hwnd, x, y, rx, ry, width, height}` on success.
+    """
+    if sys.platform != "win32":
+        return None
+    u32, k32 = _setup_hook_winapi()
+    result_box: dict = {"value": None}
+    tid_box: dict = {"tid": None}
+    ready = threading.Event()
+    done = threading.Event()
+
+    def _loop():
+        tid_box["tid"] = k32.GetCurrentThreadId()
+        kb_hook = None
+        ms_hook = None
+        with per_monitor_dpi_v2(u32):
+            def kb_cb(n_code, w_param, l_param):
+                if n_code >= 0 and w_param in (WM_KEYDOWN, WM_SYSKEYDOWN) and l_param:
+                    kb = ctypes.cast(l_param, ctypes.POINTER(_KBDLLHOOKSTRUCT)).contents
+                    if int(kb.vkCode) == 0x1B:  # Esc cancels
+                        u32.PostThreadMessageW(tid_box["tid"], WM_QUIT, 0, 0)
+                return u32.CallNextHookEx(None, n_code, w_param, l_param)
+
+            def ms_cb(n_code, w_param, l_param):
+                if n_code >= 0 and w_param == WM_LBUTTONDOWN and l_param:
+                    ms = ctypes.cast(l_param, ctypes.POINTER(_MSLLHOOKSTRUCT)).contents
+                    if not (int(ms.flags) & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)):
+                        sx, sy = int(ms.pt.x), int(ms.pt.y)
+                        hwnd = target_hwnd
+                        if not hwnd:
+                            hit = u32.WindowFromPoint(_POINT(sx, sy))
+                            root_hit = u32.GetAncestor(hit, GA_ROOT) if hit else 0
+                            cand = int(root_hit or hit or 0)
+                            if allowed_hwnds is None or cand in allowed_hwnds:
+                                hwnd = cand
+                        if hwnd and u32.IsWindow(hwnd) and not u32.IsIconic(hwnd):
+                            rect = _RECT()
+                            pt = _POINT(sx, sy)
+                            if u32.GetClientRect(hwnd, ctypes.byref(rect)) and u32.ScreenToClient(
+                                hwnd, ctypes.byref(pt)
+                            ):
+                                w = int(rect.right - rect.left)
+                                h = int(rect.bottom - rect.top)
+                                cx, cy = int(pt.x), int(pt.y)
+                                if w > 0 and h > 0 and 0 <= cx < w and 0 <= cy < h:
+                                    rx = clamp_unit(cx / max(1, w - 1) if w > 1 else 0.0)
+                                    ry = clamp_unit(cy / max(1, h - 1) if h > 1 else 0.0)
+                                    result_box["value"] = {
+                                        "hwnd": int(hwnd),
+                                        "x": cx,
+                                        "y": cy,
+                                        "rx": round(rx, 4),
+                                        "ry": round(ry, 4),
+                                        "width": w,
+                                        "height": h,
+                                    }
+                                    u32.PostThreadMessageW(tid_box["tid"], WM_QUIT, 0, 0)
+                return u32.CallNextHookEx(None, n_code, w_param, l_param)
+
+            kb_proc = HOOKPROC(kb_cb)
+            ms_proc = HOOKPROC(ms_cb)
+            try:
+                kb_hook = u32.SetWindowsHookExW(WH_KEYBOARD_LL, kb_proc, None, 0)
+                ms_hook = u32.SetWindowsHookExW(WH_MOUSE_LL, ms_proc, None, 0)
+                ready.set()
+                if not kb_hook or not ms_hook:
+                    return
+                msg = wintypes.MSG()
+                while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                    pass
+            finally:
+                if kb_hook:
+                    u32.UnhookWindowsHookEx(kb_hook)
+                if ms_hook:
+                    u32.UnhookWindowsHookEx(ms_hook)
+                done.set()
+
+    th = threading.Thread(target=_loop, daemon=True, name="MacroPickPoint")
+    th.start()
+    ready.wait(timeout=2.0)
+    if not done.wait(timeout=max(0.5, float(timeout_sec))):
+        if tid_box["tid"]:
+            u32.PostThreadMessageW(tid_box["tid"], WM_QUIT, 0, 0)
+    th.join(timeout=2.0)
+    return result_box["value"]

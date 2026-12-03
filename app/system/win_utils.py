@@ -244,6 +244,27 @@ class WindowsUtils:
         self.user32.GetMessageW.restype = ctypes.c_int
         self.user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
         self.user32.PostThreadMessageW.restype = wintypes.BOOL
+        self.user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        self.user32.PostMessageW.restype = wintypes.BOOL
+        self.user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(_RECT)]
+        self.user32.GetClientRect.restype = wintypes.BOOL
+        self.user32.ScreenToClient.argtypes = [wintypes.HWND, ctypes.POINTER(_POINT)]
+        self.user32.ScreenToClient.restype = wintypes.BOOL
+        self.user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(_POINT)]
+        self.user32.ClientToScreen.restype = wintypes.BOOL
+        self.user32.WindowFromPoint.argtypes = [_POINT]
+        self.user32.WindowFromPoint.restype = wintypes.HWND
+        self.user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+        self.user32.GetAncestor.restype = wintypes.HWND
+        self.user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        self.user32.GetWindowTextLengthW.restype = ctypes.c_int
+        self.user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        self.user32.GetWindowTextW.restype = ctypes.c_int
+        self.user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+        self.user32.GetSystemMetrics.restype = ctypes.c_int
+        if hasattr(self.user32, "SetThreadDpiAwarenessContext"):
+            self.user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+            self.user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
 
         self.psapi.EmptyWorkingSet.argtypes = [wintypes.HANDLE]
         self.psapi.EmptyWorkingSet.restype = wintypes.BOOL
@@ -466,6 +487,60 @@ class WindowsUtils:
 
         self.user32.EnumWindows(WNDENUMPROC(callback), 0)
         return results
+
+    def get_window_title(self, hwnd: int) -> str:
+        if not self.is_windows or not hwnd:
+            return ""
+        try:
+            length = self.user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return ""
+            buf = ctypes.create_unicode_buffer(length + 1)
+            self.user32.GetWindowTextW(hwnd, buf, length + 1)
+            return buf.value
+        except Exception:
+            return ""
+
+    def get_client_size(self, hwnd: int) -> tuple:
+        """Return (width, height) of the window's client area in pixels, or (0, 0)."""
+        if not self.is_windows or not hwnd:
+            return (0, 0)
+        rect = _RECT()
+        if not self.user32.GetClientRect(hwnd, ctypes.byref(rect)):
+            return (0, 0)
+        return (max(0, int(rect.right - rect.left)), max(0, int(rect.bottom - rect.top)))
+
+    def get_roblox_window_info(self) -> list:
+        """Return list of dicts with hwnd, pid, title, width, height, is_minimized."""
+        if not self.is_windows:
+            return []
+        prev_dpi = None
+        if hasattr(self.user32, "SetThreadDpiAwarenessContext"):
+            try:
+                prev_dpi = self.user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+            except Exception:
+                prev_dpi = None
+        try:
+            out = []
+            for hwnd, pid in self._enum_roblox_windows():
+                w, h = self.get_client_size(hwnd)
+                out.append(
+                    {
+                        "hwnd": int(hwnd),
+                        "pid": int(pid),
+                        "title": self.get_window_title(hwnd),
+                        "width": w,
+                        "height": h,
+                        "is_minimized": bool(self.user32.IsIconic(hwnd)),
+                    }
+                )
+            return out
+        finally:
+            if prev_dpi:
+                try:
+                    self.user32.SetThreadDpiAwarenessContext(prev_dpi)
+                except Exception:
+                    pass
 
     def minimize_all_roblox(self) -> int:
         if not self.is_windows:
