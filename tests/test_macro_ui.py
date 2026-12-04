@@ -80,6 +80,87 @@ class Round1bNewFixesTests(unittest.TestCase):
         self.assertEqual(len(enters), 1)
         self.assertEqual(len(exits), 1)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only foreground refocus test")
+    def test_auto_refocus_fast_path_loss_recovery_and_cooldown(self):
+        state = {"fg": 222, "iconic": 0, "now": 10.0}
+        calls = []
+        sleeps = []
+
+        class _MockU32:
+            def IsWindow(self, _h):
+                return 1
+
+            def IsIconic(self, _h):
+                return state["iconic"]
+
+            def GetForegroundWindow(self):
+                return state["fg"]
+
+            def ShowWindow(self, h, cmd):
+                calls.append(("ShowWindow", h, cmd))
+                state["iconic"] = 0
+                return 1
+
+            def BringWindowToTop(self, h):
+                calls.append(("BringWindowToTop", h))
+                return 1
+
+            def SetForegroundWindow(self, h):
+                calls.append(("SetForegroundWindow", h))
+                if state.get("allow_focus", True):
+                    state["fg"] = h
+                return 1
+
+        fg = ForegroundInput(user32=_MockU32(), sleep_fn=lambda s: sleeps.append(s))
+        clk = lambda: state["now"]
+
+        # 1) Already focused: fast path does zero SetForegroundWindow and zero sleeps
+        self.assertTrue(fg.ensure_focus(222, min_retry_sec=0.75, clock=clk))
+        self.assertEqual(calls, [])
+        self.assertEqual(sleeps, [])
+
+        # 2) Focus lost + minimized: restores and refocuses cleanly
+        state["fg"] = 999
+        state["iconic"] = 1
+        self.assertTrue(fg.ensure_focus(222, min_retry_sec=0.75, clock=clk))
+        self.assertIn(("ShowWindow", 222, 9), calls)
+        self.assertIn(("SetForegroundWindow", 222), calls)
+
+        # 3) If focus is refused/lost again inside cooldown (<0.75s), skips hammering SetForegroundWindow
+        calls.clear()
+        state["fg"] = 999
+        state["allow_focus"] = False
+        state["now"] = 10.2
+        self.assertFalse(fg.ensure_focus(222, min_retry_sec=0.75, clock=clk))
+        self.assertEqual(calls, [])
+
+        # 4) Once cooldown elapses (>=0.75s), retries once
+        state["now"] = 10.8
+        state["allow_focus"] = True
+        self.assertTrue(fg.ensure_focus(222, min_retry_sec=0.75, clock=clk))
+        self.assertIn(("SetForegroundWindow", 222), calls)
+
+    def test_engine_calls_ensure_focus_on_subsequent_single_window_fg_loops(self):
+        fake = FakeInput(windows={1: (800, 600, False)}, mode="foreground")
+        ensure_calls = []
+        fake.ensure_focus = lambda hwnd, clock=None: (ensure_calls.append(hwnd) or True)
+        eng = MacroEngine(
+            input_factory=lambda _m: fake,
+            wait_fn=lambda ev, _sec: ev.is_set(),
+        )
+        m = Macro(
+            name="RefocusLoop",
+            delivery_mode="foreground",
+            loop_mode="count",
+            loop_count=4,
+            steps=[MacroStep("key_tap", {"key": "W", "hold_ms": 0})],
+        )
+        ok, _ = eng.start_macro(m, explicit_hwnds=[1])
+        self.assertTrue(ok)
+        self.assertTrue(eng.wait_for_macro(m.id, timeout=2.0))
+        # Called before loops 2, 3, 4 (3 times total; loop 1 already focused by session())
+        self.assertEqual(ensure_calls, [1, 1, 1])
+
     def test_n3_fresh_storage_instance_save_refuses_to_overwrite_corrupt_file(self):
         with tempfile.TemporaryDirectory() as td:
             path = os.path.join(td, "macros.json")

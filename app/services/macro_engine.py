@@ -587,6 +587,14 @@ class MacroEngine:
                         break
 
                     loop_idx += 1
+                    if (
+                        macro.delivery_mode == "foreground"
+                        and loop_idx > 1
+                        and not handle.stop_event.is_set()
+                    ):
+                        ensure_fn = getattr(backend, "ensure_focus", None)
+                        if callable(ensure_fn):
+                            ensure_fn(hwnd, clock=self._clock)
                     self._emit("progress", macro.id, hwnd=hwnd, loop=loop_idx, step=0)
                     slept_in_iter = self._run_steps_once(macro, hwnd, backend, held, jump_map, handle.stop_event, loop_idx)
 

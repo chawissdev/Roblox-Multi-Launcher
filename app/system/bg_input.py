@@ -421,6 +421,7 @@ class ForegroundInput:
         self.approach_steps = max(1, int(approach_steps))
         self.approach_step_ms = max(0, int(approach_step_ms))
         self._sleep_fn = sleep_fn or time.sleep
+        self._last_refocus_ts: dict[int, float] = {}
 
     def _log(self, fmt: str, *args) -> None:
         if self.logger is not None:
@@ -508,6 +509,39 @@ class ForegroundInput:
                         self.user32.SetForegroundWindow(prev_fg)
             except Exception:
                 pass
+
+    def ensure_focus(
+        self,
+        hwnd: int,
+        *,
+        min_retry_sec: float = 0.75,
+        clock: Callable[[], float] | None = None,
+    ) -> bool:
+        """Fast check that `hwnd` still has focus; re-focus only if lost and outside cooldown."""
+        if sys.platform != "win32" or self.user32 is None or not self.is_window(hwnd):
+            return False
+        if int(self.user32.GetForegroundWindow() or 0) == int(hwnd):
+            return True
+        now = (clock or time.monotonic)()
+        last = self._last_refocus_ts.get(hwnd)
+        if last is not None and (now - last) < max(0.0, float(min_retry_sec)):
+            return False
+        self._last_refocus_ts[hwnd] = now
+        try:
+            if self.user32.IsIconic(hwnd):
+                self.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                self._sleep_fn(0.05)
+            if self.win_utils is not None and hasattr(self.win_utils, "_focus_window"):
+                self.win_utils._focus_window(hwnd)
+            else:
+                self.user32.BringWindowToTop(hwnd)
+                self.user32.SetForegroundWindow(hwnd)
+            self._sleep_fn(0.03)
+        except Exception:
+            pass
+        focused = int(self.user32.GetForegroundWindow() or 0) == int(hwnd)
+        self._log("fg auto-refocus hwnd=%s focused=%s", hwnd, focused)
+        return focused
 
     def _send_inputs(self, inputs) -> bool:
         if sys.platform != "win32" or self.user32 is None:
