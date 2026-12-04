@@ -109,6 +109,7 @@ class RobloxLauncherApp(
         self.relaunch_cooldown_var = tk.StringVar(value="90")
         self.watcher_mode_var = tk.StringVar(value="Process + Log + Presence")
         self.watcher_scope_var = tk.StringVar(value="Checked Accounts")
+        self.watcher_server_var = tk.StringVar(value="Account Default")
         self.watcher_status_var = tk.StringVar(value="Watcher is OFF.")
 
         # Live Presence settings

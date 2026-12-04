@@ -103,13 +103,16 @@ def launch_single_account(
     follow_user_id: str = "",
     used_shuffle_jobs: set = None,
     allow_shuffle: bool = True,
+    force_smallest_server: bool = False,
+    smallest_full_jobs: set = None,
+    smallest_join_counts: dict = None,
     log_prefix: str = "",
     opts: dict = None,
 ):
     """
     Launch a single account cleanly:
     1) Auto-Close Duplicate Instance if enabled
-    2) Auto-Shuffle Public Server if enabled and no explicit Job ID / Follow User is set
+    2) Pick Smallest Public Server (if forced by Watcher) or Auto-Shuffle Public Server
     3) Launch via RobloxAPI and track newly spawned PID(s)
     Returns (ok: bool, elapsed: float, info_msg: str).
     """
@@ -136,9 +139,39 @@ def launch_single_account(
                 acc["_pids"] = []
                 app._append_log(f"{log_prefix}Closed previous instance for {uname} (PID: {', '.join(map(str, closed))})")
 
-    # 2) Auto-Shuffle Public Server
+    # 2) Public Server Selection (Watcher Smallest Server or Auto-Shuffle)
     shuffle_note = ""
-    if allow_shuffle and cfg["shuffle_server"] and not follow_user_id and not job_id:
+    if force_smallest_server and not follow_user_id and not override_job_id:
+        try:
+            parsed = RobloxAPI.parse_target(target)
+            if parsed.get("type") == "place":
+                cookie = acc.get("cookie", "") or (app._get_any_cookie() if hasattr(app, "_get_any_cookie") else "")
+                picked_job, srv = RobloxAPI.pick_server_job_id(
+                    parsed["place_id"],
+                    cookie=cookie,
+                    exact_smallest=True,
+                    exclude_ids=smallest_full_jobs,
+                )
+                if picked_job:
+                    job_id = picked_job
+                    if srv:
+                        ping_txt = f", {srv['ping']}ms" if srv.get("ping") else ""
+                        shuffle_note = f" [Smallest {srv['playing']}/{srv['maxPlayers']}{ping_txt}]"
+                        if smallest_join_counts is not None:
+                            new_count = smallest_join_counts.get(picked_job, 0) + 1
+                            smallest_join_counts[picked_job] = new_count
+                            max_p = int(srv.get("maxPlayers") or 0)
+                            if (
+                                smallest_full_jobs is not None
+                                and max_p > 0
+                                and (int(srv.get("playing") or 0) + new_count) >= max_p
+                            ):
+                                smallest_full_jobs.add(picked_job)
+                else:
+                    app._append_log(f"{log_prefix}No non-full public servers found for {uname}; using default target.")
+        except Exception as e:
+            app._append_log(f"{log_prefix}Smallest server lookup skipped for {uname}: {e}")
+    elif allow_shuffle and cfg["shuffle_server"] and not follow_user_id and not job_id:
         try:
             parsed = RobloxAPI.parse_target(target)
             if parsed.get("type") == "place":

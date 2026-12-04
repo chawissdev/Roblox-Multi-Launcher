@@ -4,7 +4,8 @@ import tkinter as tk
 from tkinter import ttk
 
 from app.config import THEME
-from app.ui.scrolling import make_scroll_area
+from app.ui.controllers.watcher import WATCHER_SERVER_OPTIONS
+from app.ui.scrolling import make_scroll_area, wheel_steps
 from app.ui.theme import attach_tooltip, make_btn, make_check, make_entry, make_section
 
 
@@ -19,6 +20,18 @@ class WatcherView(tk.Frame):
     def _build_ui(self):
         # Scrollable container so small window heights never clip the tab
         self.canvas, body = make_scroll_area(self, THEME["bg"])
+
+        def _guard_combo_wheel(cb: ttk.Combobox):
+            """Prevent wheel-scrolling over a combobox from flipping Watcher settings."""
+            def _on_cb_wheel(event):
+                try:
+                    if body.winfo_reqheight() > self.canvas.winfo_height():
+                        self.canvas.yview_scroll(wheel_steps(event.delta), "units")
+                except tk.TclError:
+                    pass
+                return "break"
+
+            cb.bind("<MouseWheel>", _on_cb_wheel)
 
         # Section 1: Auto-Relaunch Watcher
         w_sec = make_section(body, "AUTO-RELAUNCH WATCHER")
@@ -47,12 +60,12 @@ class WatcherView(tk.Frame):
         tk.Label(row_cfg1, text="Check (s):", bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 8)).pack(side="left")
         e_int = make_entry(row_cfg1, self.app.watcher_interval_var, width=4, justify="center")
         e_int.pack(side="left", padx=(4, 10), ipady=1)
-        e_int.bind("<FocusOut>", lambda _e: self.app._on_setting_changed())
+        e_int.bind("<FocusOut>", lambda _e: self.app._on_watcher_option_changed())
 
         tk.Label(row_cfg1, text="Cooldown (s):", bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 8)).pack(side="left")
         e_cd = make_entry(row_cfg1, self.app.relaunch_cooldown_var, width=4, justify="center")
         e_cd.pack(side="left", padx=(4, 10), ipady=1)
-        e_cd.bind("<FocusOut>", lambda _e: self.app._on_setting_changed())
+        e_cd.bind("<FocusOut>", lambda _e: self.app._on_watcher_option_changed())
 
         tk.Label(row_cfg1, text="Mode:", bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 8)).pack(side="left")
         mode_cb = ttk.Combobox(
@@ -64,7 +77,8 @@ class WatcherView(tk.Frame):
             style="Minimal.TCombobox",
         )
         mode_cb.pack(side="left", padx=(4, 0))
-        mode_cb.bind("<<ComboboxSelected>>", lambda _e: self.app._on_setting_changed())
+        mode_cb.bind("<<ComboboxSelected>>", lambda _e: self.app._on_watcher_option_changed())
+        _guard_combo_wheel(mode_cb)
 
         row_cfg2 = tk.Frame(w_sec, bg=THEME["card"])
         row_cfg2.pack(fill="x", pady=(0, 4))
@@ -74,14 +88,37 @@ class WatcherView(tk.Frame):
             textvariable=self.app.watcher_scope_var,
             values=["Checked Accounts", "Previously Launched Only"],
             state="readonly",
-            width=22,
+            width=21,
             style="Minimal.TCombobox",
         )
-        scope_cb.pack(side="left", padx=(4, 10))
-        scope_cb.bind("<<ComboboxSelected>>", lambda _e: self.app._on_setting_changed())
+        scope_cb.pack(side="left", padx=(4, 12))
+        scope_cb.bind("<<ComboboxSelected>>", lambda _e: self.app._on_watcher_option_changed())
+        _guard_combo_wheel(scope_cb)
 
-        tk.Label(
+        tk.Label(row_cfg2, text="Server:", bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 8)).pack(side="left")
+        self.watcher_server_cb = ttk.Combobox(
             row_cfg2,
+            textvariable=self.app.watcher_server_var,
+            values=list(WATCHER_SERVER_OPTIONS),
+            state="readonly",
+            width=16,
+            style="Minimal.TCombobox",
+        )
+        self.watcher_server_cb.pack(side="left", padx=(4, 0))
+        self.watcher_server_cb.bind("<<ComboboxSelected>>", lambda _e: self.app._on_watcher_option_changed())
+        _guard_combo_wheel(self.watcher_server_cb)
+        attach_tooltip(
+            self.watcher_server_cb,
+            "Choose where Watcher sends disconnected accounts on relaunch:\n"
+            "• Account Default: uses each account's Map/Job ID (and Auto-Shuffle if enabled).\n"
+            "• Smallest Server: joins the non-full public server with the fewest players "
+            "(VIP/Private server links are kept as-is; falls back to default if lookup fails).",
+        )
+
+        row_status = tk.Frame(w_sec, bg=THEME["card"])
+        row_status.pack(fill="x")
+        tk.Label(
+            row_status,
             textvariable=self.app.watcher_status_var,
             bg=THEME["card"],
             fg=THEME["fg_muted"],

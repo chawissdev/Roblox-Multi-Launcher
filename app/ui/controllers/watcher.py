@@ -13,9 +13,30 @@ from app.services.launcher_service import (
 )
 from app.system.win_utils import scan_session
 
+WATCHER_SERVER_DEFAULT = "Account Default"
+WATCHER_SERVER_SMALLEST = "Smallest Server"
+WATCHER_SERVER_OPTIONS = (WATCHER_SERVER_DEFAULT, WATCHER_SERVER_SMALLEST)
+
 
 class WatcherMixin:
     """Mixin for RobloxLauncherApp. Relies on attributes set in RobloxLauncherApp.__init__."""
+
+    def _get_watcher_server_mode(self) -> str:
+        var = getattr(self, "watcher_server_var", None)
+        val = (var.get() if var is not None else "") or WATCHER_SERVER_DEFAULT
+        return val if val in WATCHER_SERVER_OPTIONS else WATCHER_SERVER_DEFAULT
+
+    def _on_watcher_option_changed(self):
+        if self.auto_relaunch_var.get():
+            interval = self.watcher_interval_var.get().strip() or "30"
+            mode = self.watcher_mode_var.get()
+            srv_note = (
+                " · Smallest Server"
+                if self._get_watcher_server_mode() == WATCHER_SERVER_SMALLEST
+                else ""
+            )
+            self.watcher_status_var.set(f"Watcher ON · every {interval}s ({mode}{srv_note})")
+        self._on_setting_changed()
 
     # -----------------------------
     # Auto-Relaunch Watcher
@@ -34,8 +55,13 @@ class WatcherMixin:
             self._schedule_next_watcher_cycle()
             interval = self.watcher_interval_var.get().strip() or "30"
             mode = self.watcher_mode_var.get()
-            self.watcher_status_var.set(f"Watcher ON · every {interval}s ({mode})")
-            self._set_status(f"Auto-Relaunch Watcher enabled (every {interval}s, {mode}).", log=True)
+            srv_note = (
+                " · Smallest Server"
+                if self._get_watcher_server_mode() == WATCHER_SERVER_SMALLEST
+                else ""
+            )
+            self.watcher_status_var.set(f"Watcher ON · every {interval}s ({mode}{srv_note})")
+            self._set_status(f"Auto-Relaunch Watcher enabled (every {interval}s, {mode}{srv_note}).", log=True)
         else:
             self.watcher_status_var.set("Watcher is OFF.")
             self._set_status("Auto-Relaunch Watcher disabled.", log=True)
@@ -70,6 +96,7 @@ class WatcherMixin:
 
         mode = self.watcher_mode_var.get()
         scope = self.watcher_scope_var.get()
+        force_smallest = self._get_watcher_server_mode() == WATCHER_SERVER_SMALLEST
         try:
             cooldown = max(30.0, float(self.relaunch_cooldown_var.get() or "90"))
         except ValueError:
@@ -182,6 +209,8 @@ class WatcherMixin:
                     delay = opts["delay"]
                     with self._launch_lock:
                         used_jobs = set()
+                        smallest_full_jobs = set()
+                        smallest_join_counts = {}
                         prepared = False
                         total_q = len(relaunch_queue)
                         for pos, (_, acc, reason, _stale_pids) in enumerate(relaunch_queue, start=1):
@@ -234,7 +263,14 @@ class WatcherMixin:
                             launch_elapsed = 0.0
                             try:
                                 ok, launch_elapsed, details = launch_single_account(
-                                    self, acc, used_shuffle_jobs=used_jobs, log_prefix="[Auto-Relaunch] ", opts=opts
+                                    self,
+                                    acc,
+                                    used_shuffle_jobs=used_jobs,
+                                    force_smallest_server=force_smallest,
+                                    smallest_full_jobs=smallest_full_jobs,
+                                    smallest_join_counts=smallest_join_counts,
+                                    log_prefix="[Auto-Relaunch] ",
+                                    opts=opts,
                                 )
                                 if ok:
                                     relaunched += 1

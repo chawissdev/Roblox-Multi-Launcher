@@ -37,6 +37,7 @@ class AccountsMixin:
             "relaunch_cooldown": self.relaunch_cooldown_var.get().strip() or "90",
             "watcher_mode": self.watcher_mode_var.get() or "Process + Log + Presence",
             "watcher_scope": self.watcher_scope_var.get() or "Checked Accounts",
+            "watcher_server": self.watcher_server_var.get() or "Account Default",
             "auto_presence": bool(self.auto_presence_var.get()),
             "presence_interval": self.presence_interval_var.get().strip() or "60",
             "fps_enabled": bool(self.fps_enabled_var.get()),
@@ -67,6 +68,7 @@ class AccountsMixin:
             ("relaunch_cooldown", self.relaunch_cooldown_var, str),
             ("watcher_mode", self.watcher_mode_var, str),
             ("watcher_scope", self.watcher_scope_var, str),
+            ("watcher_server", self.watcher_server_var, str),
             ("auto_presence", self.auto_presence_var, bool),
             ("presence_interval", self.presence_interval_var, str),
             ("fps_enabled", self.fps_enabled_var, bool),
@@ -80,6 +82,8 @@ class AccountsMixin:
         for key, var, cast in mapping:
             if key in s:
                 var.set(cast(s[key]))
+        if self.watcher_server_var.get() not in ("Account Default", "Smallest Server"):
+            self.watcher_server_var.set("Account Default")
         # Legacy "auto_afk" meant the old combined Anti-AFK + trim cycle.
         if "auto_trim_10m" not in s and "auto_afk" in s:
             self.auto_trim_10m_var.set(bool(s["auto_afk"]))
