@@ -112,7 +112,7 @@ class ServersMixin:
         if not sel:
             messagebox.showinfo("Select Accounts", "Select one or more accounts in the Accounts tab first.", parent=self)
             return
-        place_id = self.server_place_var.get().strip()
+        place_id = self._extract_place_id_from_target(self.server_place_var.get())
         for idx in sel:
             acc = self.accounts[idx]
             if place_id.isdigit():
@@ -131,20 +131,25 @@ class ServersMixin:
         if not sel:
             messagebox.showinfo("Select Accounts", "Select one or more accounts in the Accounts tab first.", parent=self)
             return
-        place_id = self.server_place_var.get().strip()
+        place_id = self._extract_place_id_from_target(self.server_place_var.get())
         if not place_id.isdigit():
             messagebox.showwarning("Place ID Missing", "Enter a numeric Place ID first.", parent=self)
             return
         self._run_launch_thread(sel, override_target=place_id, override_job_id=srv["id"])
+
+    def _resolve_live_indices(self, selected_accounts: list) -> list[int]:
+        wanted = {id(acc) for acc in selected_accounts}
+        return [i for i, acc in enumerate(self.accounts) if id(acc) in wanted]
 
     def _join_smallest_server(self):
         sel = self.accounts_view.get_selected_indices()
         if not sel:
             messagebox.showinfo("Select Accounts", "Select one or more accounts in the Accounts tab first.", parent=self)
             return
+        selected_accs = [self.accounts[i] for i in sel if 0 <= i < len(self.accounts)]
         place_id = self._extract_place_id_from_target(self.server_place_var.get())
         if not place_id.isdigit():
-            place_id = self._extract_place_id_from_target(self.accounts[sel[0]].get("target", ""))
+            place_id = self._extract_place_id_from_target(selected_accs[0].get("target", ""))
         if not place_id.isdigit():
             messagebox.showwarning("Place ID Missing", "Enter a numeric Place ID (or set one on the selected account).", parent=self)
             return
@@ -161,7 +166,13 @@ class ServersMixin:
                     return
                 info = f"Smallest server found ({srv['playing']}/{srv['maxPlayers']}, ping {srv['ping']}ms)"
                 self._append_log(f"{info}: {job_id}")
-                self.after(0, lambda: self._run_launch_thread(sel, override_target=place_id, override_job_id=job_id))
+
+                def launch_resolved():
+                    live_idx = self._resolve_live_indices(selected_accs)
+                    if live_idx:
+                        self._run_launch_thread(live_idx, override_target=place_id, override_job_id=job_id)
+
+                self.after(0, launch_resolved)
             except Exception as e:
                 self.after(0, lambda err=str(e): messagebox.showerror("Join Smallest Error", err, parent=self))
 
@@ -216,14 +227,22 @@ class ServersMixin:
             messagebox.showwarning("No Accounts Selected", msg, parent=self)
             return
 
+        selected_accs = [self.accounts[i] for i in indices if 0 <= i < len(self.accounts)]
         self.follow_info_var.set(f"Resolving '{uname}'...")
 
         def worker():
             try:
                 user = RobloxAPI.get_user_id_by_username(uname, cookie=self._get_any_cookie())
                 uid = user["id"]
-                self.after(0, lambda: self.follow_info_var.set(f"Following {user['name']} (ID: {uid}) with {len(indices)} account(s)..."))
-                self.after(0, lambda: self._run_launch_thread(indices, follow_user_id=uid))
+
+                def launch_resolved():
+                    live_idx = self._resolve_live_indices(selected_accs)
+                    if not live_idx:
+                        return
+                    self.follow_info_var.set(f"Following {user['name']} (ID: {uid}) with {len(live_idx)} account(s)...")
+                    self._run_launch_thread(live_idx, follow_user_id=uid)
+
+                self.after(0, launch_resolved)
             except Exception as e:
                 self.after(0, lambda err=str(e): messagebox.showerror("Follow User Error", err, parent=self))
 

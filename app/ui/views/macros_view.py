@@ -99,11 +99,15 @@ class MacrosView(tk.Frame):
             act_row, "▶ Run", self.app._macro_run_selected, bg=THEME["green"], bold=True, padx=10, pady=3, font_size=8
         )
         self.run_btn.pack(side="left", padx=(0, 4))
+        attach_tooltip(self.run_btn, "Play / Stop selected macro (Ctrl+Shift+P)")
 
         self.stop_btn = make_btn(
             act_row, "■ Stop", self.app._macro_stop_selected, bg=THEME["surface_alt"], bold=True, padx=9, pady=3, font_size=8
         )
         self.stop_btn.pack(side="left", padx=(0, 4))
+        # Fire on ButtonPress-1 so Stop never drops a click if Roblox/focus changes mid-click
+        self.stop_btn.bind("<ButtonPress-1>", lambda _e: (self.app._macro_stop_selected(), "break")[1])
+        attach_tooltip(self.stop_btn, "Stop selected macro (Ctrl+Shift+P)")
 
         self.rec_btn = make_btn(
             act_row, "● Record (F11)", self.app._toggle_macro_record, bg=THEME["purple"], bold=True, padx=9, pady=3, font_size=8
@@ -114,7 +118,8 @@ class MacrosView(tk.Frame):
             act_row, "■ Stop All", self.app._macro_emergency_stop, bg=THEME["red_dark"], bold=True, padx=9, pady=3, font_size=8
         )
         self.stop_all_btn.pack(side="left", padx=(0, 4))
-        attach_tooltip(self.stop_all_btn, "Emergency Stop all running macros and release held keys (Ctrl+Shift+F12)")
+        self.stop_all_btn.bind("<ButtonPress-1>", lambda _e: (self.app._macro_emergency_stop(), "break")[1])
+        attach_tooltip(self.stop_all_btn, "Stop all running macros and release held keys (Ctrl+Shift+P)")
 
         self.test_btn = make_btn(
             act_row, "⚡ Test Input", self.app._macro_test_input, bg=THEME["teal"], bold=True, padx=8, pady=3, font_size=8
@@ -152,6 +157,11 @@ class MacrosView(tk.Frame):
         mode_cb.pack(side="left", padx=(4, 8))
         mode_cb.bind("<<ComboboxSelected>>", lambda _e: self.app._on_macro_config_changed())
         _guard_combo_wheel(mode_cb)
+        attach_tooltip(
+            mode_cb,
+            "Foreground focuses each target Roblox window (round-robin on multi-window) and restores focus/cursor.\n"
+            "Background (Experimental) only works for chat/simple keys; movement, camera, and 3D clicks usually require Foreground.",
+        )
 
         tk.Label(r1, text="Target:", bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 8)).pack(side="left")
         scope_cb = ttk.Combobox(
@@ -178,10 +188,15 @@ class MacrosView(tk.Frame):
         coord_cb.pack(side="left", padx=(4, 0))
         coord_cb.bind("<<ComboboxSelected>>", lambda _e: self.app._on_macro_config_changed())
         _guard_combo_wheel(coord_cb)
+        attach_tooltip(
+            coord_cb,
+            "Relative % scales clicks across windows best when aspect ratio matches recording (use Grid).\n"
+            "Mouse camera rotation (shift-lock/first-person) cannot be replayed; use camera keys (, . PgUp/PgDn).",
+        )
 
         tk.Label(
             cfg_sec,
-            text="Note: Foreground briefly focuses Roblox & restores your cursor/window. Background is experimental (Roblox ignores PostMessageW).",
+            text="Note: Foreground focuses Roblox (round-robin across multiple windows). Background only works for basic chat/keys; mouse camera rotation is not recorded.",
             bg=THEME["card"],
             fg=THEME["fg_muted"],
             font=("Segoe UI", 7),
@@ -219,6 +234,11 @@ class MacrosView(tk.Frame):
         loop_cb.pack(side="left", padx=(4, 6))
         loop_cb.bind("<<ComboboxSelected>>", lambda _e: self.app._on_macro_config_changed())
         _guard_combo_wheel(loop_cb)
+        attach_tooltip(
+            loop_cb,
+            "Any held keys/buttons are released at the end of each outer loop.\n"
+            "Use loop_start / loop_end steps inside a macro to keep a key held across repeats.",
+        )
 
         tk.Label(r2, text="Count:", bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 8)).pack(side="left")
         e_cnt = make_entry(r2, self.app.macro_loop_count_var, width=5, justify="center")
@@ -322,7 +342,10 @@ class MacrosView(tk.Frame):
         make_btn(tb, "▲", lambda: self.app._macro_step_move(-1), padx=6, pady=2, font_size=8).pack(side="left", padx=(0, 2))
         make_btn(tb, "▼", lambda: self.app._macro_step_move(1), padx=6, pady=2, font_size=8).pack(side="left", padx=(0, 4))
         make_btn(tb, "✕ Del", self.app._macro_step_delete, bg=THEME["red_dark"], padx=7, pady=2, font_size=8).pack(side="left", padx=(0, 6))
-        make_btn(tb, "🎯 Pick Click", self.app._macro_pick_click_step, bg=THEME["teal"], padx=7, pady=2, font_size=8).pack(side="left", padx=(0, 4))
+        self.pick_click_btn = make_btn(
+            tb, "🎯 Pick Click", self.app._macro_pick_click_step, bg=THEME["teal"], padx=7, pady=2, font_size=8
+        )
+        self.pick_click_btn.pack(side="left", padx=(0, 4))
         make_btn(tb, "Clear", self.app._macro_steps_clear, padx=7, pady=2, font_size=8).pack(side="right")
 
         tree_box = tk.Frame(step_sec, bg=THEME["card"], highlightthickness=1, highlightbackground=THEME["border"])

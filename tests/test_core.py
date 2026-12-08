@@ -172,18 +172,19 @@ class CrashHandlerAndLogMatchTests(unittest.TestCase):
         w = WindowsUtils()
         w.is_windows = True
         sent = []
+        fg_state = {"hwnd": 0}
         w.user32 = type(
             "FakeUser32",
             (),
             {
-                "GetForegroundWindow": staticmethod(lambda: 0),
+                "GetForegroundWindow": staticmethod(lambda: fg_state["hwnd"]),
                 "IsIconic": staticmethod(lambda _h: False),
                 "ShowWindow": staticmethod(lambda _h, _c: True),
-                "IsWindow": staticmethod(lambda _h: False),
+                "IsWindow": staticmethod(lambda h: h == 101),
             },
         )()
         w._enum_roblox_windows = lambda: [(101, 5000)]
-        w._focus_window = lambda _h: None
+        w._focus_window = lambda h: fg_state.__setitem__("hwnd", h)
         w._send_esc_input = lambda: sent.append("esc")
 
         orig_sleep = __import__("time").sleep

@@ -16,6 +16,7 @@ from app.core.macro_model import (
     VALID_MOUSE_BUTTONS,
     VALID_STEP_TYPES,
     format_hotkey,
+    is_safe_global_hotkey,
     name_from_vk,
     parse_hotkey,
 )
@@ -58,33 +59,34 @@ _TK_KEYSYM_MAP = {
     "grave": "`",
 }
 
-_MODIFIER_KEYSYMS = frozenset(
-    {
-        "shift_l",
-        "shift_r",
-        "control_l",
-        "control_r",
-        "alt_l",
-        "alt_r",
-        "win_l",
-        "win_r",
-        "super_l",
-        "super_r",
-    }
-)
+_MODIFIER_KEYSYM_TO_NAME = {
+    "shift_l": "LShift",
+    "shift_r": "RShift",
+    "control_l": "LCtrl",
+    "control_r": "RCtrl",
+    "alt_l": "LAlt",
+    "alt_r": "RAlt",
+    "win_l": "LWin",
+    "win_r": "RWin",
+    "super_l": "LWin",
+    "super_r": "RWin",
+}
+
+_MODIFIER_KEYSYMS = frozenset(_MODIFIER_KEYSYM_TO_NAME.keys())
 
 
-def tk_event_to_key_name(event) -> str | None:
+def tk_event_to_key_name(event, *, allow_modifiers: bool = False) -> str | None:
     """Convert a Tk KeyPress event into a canonical Macro key name (or None if modifier/unknown)."""
     ks = (getattr(event, "keysym", "") or "").strip()
     low = ks.lower()
     if low in _MODIFIER_KEYSYMS:
-        return None
+        return _MODIFIER_KEYSYM_TO_NAME[low] if allow_modifiers else None
     if low in _TK_KEYSYM_MAP:
         return _TK_KEYSYM_MAP[low]
     # On Windows, event.keycode is the Win32 VK code! Prefer it for Thai/non-EN keyboard layouts.
     kc = int(getattr(event, "keycode", 0) or 0)
-    if 1 <= kc <= 0xFE and kc not in (0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C):
+    mod_vks = (0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C)
+    if 1 <= kc <= 0xFE and (allow_modifiers or kc not in mod_vks):
         try:
             return name_from_vk(kc)
         except ValueError:
@@ -142,6 +144,7 @@ def ask_macro_step(
     parent,
     initial_step: MacroStep | None = None,
     on_pick_point=None,
+    has_target_window=None,
 ) -> MacroStep | None:
     """Open a dark modal dialog to create or edit a MacroStep. Returns MacroStep or None."""
     dlg = tk.Toplevel(parent)
@@ -173,7 +176,7 @@ def ask_macro_step(
     loop_count_var = tk.StringVar(value=str(p0.get("count", 3)))
     err_var = tk.StringVar(value="")
 
-    capturing_key = {"active": False}
+    capturing_key: dict = {"active": False, "btn": None, "default_text": "Capture"}
 
     body = tk.Frame(dlg, bg=THEME["card"], padx=14, pady=12)
     body.pack(fill="both", expand=True)
@@ -202,26 +205,43 @@ def ask_macro_step(
         tk.Label(row, text=label, width=11, anchor="w", bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 8)).pack(side="left")
         return row
 
+    def _finish_key_capture(captured_key: str | None = None):
+        was_active = capturing_key["active"]
+        btn = capturing_key["btn"]
+        default_text = capturing_key["default_text"]
+        capturing_key["active"] = False
+        capturing_key["btn"] = None
+        dlg.unbind("<KeyPress>")
+        if btn is not None:
+            try:
+                if btn.winfo_exists():
+                    btn.configure(text=default_text, bg=THEME["surface_alt"])
+            except tk.TclError:
+                pass
+        if was_active:
+            err_var.set("")
+            if captured_key:
+                if type_var.get() == "key_combo":
+                    cur = [x.strip() for x in keys_var.get().split("+") if x.strip()]
+                    cur.append(captured_key)
+                    keys_var.set("+".join(cur))
+                else:
+                    key_var.set(captured_key)
+
     def _start_key_capture(btn):
+        if capturing_key["active"]:
+            _finish_key_capture(None)
         capturing_key["active"] = True
+        capturing_key["btn"] = btn
+        capturing_key["default_text"] = btn.cget("text")
         btn.configure(text="Press key...", bg=THEME["blue"])
-        err_var.set("Press any key on your keyboard to capture it (including Esc).")
+        err_var.set("Press any key on your keyboard to capture it (including Esc and Shift/Ctrl/Alt).")
 
         def _on_key(ev):
             if not capturing_key["active"]:
                 return
-            capturing_key["active"] = False
-            dlg.unbind("<KeyPress>")
-            btn.configure(text="Capture", bg=THEME["surface_alt"])
-            err_var.set("")
-            k = tk_event_to_key_name(ev)
-            if k:
-                if type_var.get() == "key_combo":
-                    cur = [x.strip() for x in keys_var.get().split("+") if x.strip()]
-                    cur.append(k)
-                    keys_var.set("+".join(cur))
-                else:
-                    key_var.set(k)
+            k = tk_event_to_key_name(ev, allow_modifiers=True)
+            _finish_key_capture(k)
             return "break"
 
         dlg.bind("<KeyPress>", _on_key)
@@ -230,8 +250,15 @@ def ask_macro_step(
         if not callable(on_pick_point):
             err_var.set("Pick Point is unavailable in this environment.")
             return
+        if callable(has_target_window) and not has_target_window():
+            err_var.set("No visible Roblox window found to pick a point.")
+            return
         btn.configure(state="disabled", text="Click Roblox...")
         err_var.set("Click inside a Roblox window (Esc cancels).")
+        try:
+            dlg.grab_release()
+        except tk.TclError:
+            pass
         dlg.withdraw()
 
         def worker():
@@ -243,10 +270,7 @@ def ask_macro_step(
 
             def finish():
                 try:
-                    dlg.deiconify()
-                    dlg.lift()
-                    dlg.grab_set()
-                    btn.configure(state="normal", text="🎯 Pick Point")
+                    # Apply picked coordinates first before touching button state so values are never lost
                     if picked:
                         x_var.set(str(picked["x"]))
                         y_var.set(str(picked["y"]))
@@ -257,6 +281,12 @@ def ask_macro_step(
                         )
                     else:
                         err_var.set("Pick cancelled or timed out.")
+                    if dlg.winfo_exists():
+                        dlg.deiconify()
+                        dlg.lift()
+                        dlg.grab_set()
+                    if btn.winfo_exists():
+                        btn.configure(state="normal", text="🎯 Pick Point")
                 except tk.TclError:
                     pass
 
@@ -268,6 +298,7 @@ def ask_macro_step(
         threading.Thread(target=worker, daemon=True, name="MacroDialogPick").start()
 
     def _rebuild_fields(_event=None):
+        _finish_key_capture(None)
         err_var.set("")
         for child in fields_frame.winfo_children():
             child.destroy()
@@ -415,9 +446,10 @@ def ask_macro_step(
 
     def on_cancel(_event=None):
         if capturing_key["active"]:
-            capturing_key["active"] = False
-            dlg.unbind("<KeyPress>")
-            err_var.set("")
+            if _event is not None and (getattr(_event, "keysym", "") or "").lower() == "escape":
+                _finish_key_capture("Esc")
+                return "break"
+            _finish_key_capture(None)
             return
         result[0] = None
         dlg.destroy()
@@ -499,7 +531,10 @@ def ask_hotkey(
             return "break"
         selected["value"] = hk
         hk_var.set(hk)
-        if hk.lower() in reserved:
+        safe, reason = is_safe_global_hotkey(hk)
+        if not safe:
+            warn_var.set(f"Blocked: {reason}")
+        elif hk.lower() in reserved:
             warn_var.set(f"Warning: {hk} conflicts with an existing launcher/macro hotkey.")
         else:
             warn_var.set("Hotkey captured. Click Save to apply.")
@@ -507,9 +542,14 @@ def ask_hotkey(
 
     def on_save():
         val = selected["value"]
-        if val and val.lower() in reserved:
-            warn_var.set(f"Cannot save: {val} is already in use. Choose another key.")
-            return
+        if val:
+            safe, reason = is_safe_global_hotkey(val)
+            if not safe:
+                warn_var.set(f"Cannot save: {reason}")
+                return
+            if val.lower() in reserved:
+                warn_var.set(f"Cannot save: {val} is already in use. Choose another key.")
+                return
         result[0] = val
         dlg.destroy()
 

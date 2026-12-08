@@ -21,21 +21,41 @@ class MacroStorageTests(unittest.TestCase):
             macros, settings = st.load()
             self.assertEqual(macros, [])
             self.assertEqual(settings["record_hotkey"], "F11")
-            self.assertEqual(settings["emergency_stop_hotkey"], "Ctrl+Shift+F12")
+            self.assertEqual(settings["play_stop_hotkey"], "Ctrl+Shift+P")
 
     def test_atomic_save_and_roundtrip_leaves_no_tmp(self):
         with tempfile.TemporaryDirectory() as td:
             path = os.path.join(td, "macros.json")
             st = MacroStorage(path)
             m = Macro(name="Click Loop", steps=[MacroStep("key_tap", {"key": "E", "hold_ms": 30})])
-            st.save([m], {"record_hotkey": "F11", "emergency_stop_hotkey": "F12", "debug_log": True})
+            st.save([m], {"record_hotkey": "F11", "play_stop_hotkey": "F12", "debug_log": True})
 
             self.assertFalse(os.path.exists(path + ".tmp"))
             loaded, settings = st.load()
             self.assertEqual(len(loaded), 1)
             self.assertEqual(loaded[0].name, "Click Loop")
-            self.assertEqual(settings["emergency_stop_hotkey"], "F12")
+            self.assertEqual(settings["play_stop_hotkey"], "F12")
             self.assertTrue(settings["debug_log"])
+
+    def test_legacy_emergency_stop_default_migrates_to_ctrl_shift_p_while_custom_preserved(self):
+        with tempfile.TemporaryDirectory() as td:
+            p1 = os.path.join(td, "legacy_default.json")
+            with open(p1, "w", encoding="utf-8") as f:
+                json.dump(
+                    {"version": 1, "settings": {"record_hotkey": "F11", "emergency_stop_hotkey": "Ctrl+Shift+F12"}, "macros": []},
+                    f,
+                )
+            _, s1 = MacroStorage(p1).load()
+            self.assertEqual(s1["play_stop_hotkey"], "Ctrl+Shift+P")
+
+            p2 = os.path.join(td, "legacy_custom.json")
+            with open(p2, "w", encoding="utf-8") as f:
+                json.dump(
+                    {"version": 1, "settings": {"record_hotkey": "F11", "emergency_stop_hotkey": "F12"}, "macros": []},
+                    f,
+                )
+            _, s2 = MacroStorage(p2).load()
+            self.assertEqual(s2["play_stop_hotkey"], "F12")
 
     def test_corrupt_json_creates_backup_and_preserves_original(self):
         with tempfile.TemporaryDirectory() as td:

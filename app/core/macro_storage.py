@@ -11,9 +11,11 @@ from typing import Any
 
 from app.core.macro_model import Macro, SCHEMA_VERSION, format_hotkey, parse_hotkey
 
+_LEGACY_DEFAULT_STOP_HOTKEY = "Ctrl+Shift+F12"
+
 DEFAULT_MACRO_SETTINGS: dict[str, Any] = {
     "record_hotkey": "F11",
-    "emergency_stop_hotkey": "Ctrl+Shift+F12",
+    "play_stop_hotkey": "Ctrl+Shift+P",
     "record_mouse_move": False,
     "debug_log": False,
 }
@@ -35,13 +37,32 @@ def _normalize_settings(raw: dict[str, Any] | None) -> dict[str, Any]:
     out = dict(DEFAULT_MACRO_SETTINGS)
     if not isinstance(raw, dict):
         return out
-    for key in ("record_hotkey", "emergency_stop_hotkey"):
-        val = raw.get(key)
+    rec_val = raw.get("record_hotkey")
+    if isinstance(rec_val, str) and rec_val.strip():
+        mods, vk = parse_hotkey(rec_val)
+        out["record_hotkey"] = format_hotkey(mods, vk)
+    elif rec_val == "":
+        out["record_hotkey"] = ""
+
+    if "play_stop_hotkey" in raw:
+        val = raw.get("play_stop_hotkey")
         if isinstance(val, str) and val.strip():
             mods, vk = parse_hotkey(val)
-            out[key] = format_hotkey(mods, vk)
+            out["play_stop_hotkey"] = format_hotkey(mods, vk)
         elif val == "":
-            out[key] = ""
+            out["play_stop_hotkey"] = ""
+    elif "emergency_stop_hotkey" in raw:
+        # Seamless upgrade for v1 macros.json: migrate old default Ctrl+Shift+F12 -> Ctrl+Shift+P,
+        # while preserving any user-customized value (or explicit disable "").
+        legacy = raw.get("emergency_stop_hotkey")
+        if legacy == "":
+            out["play_stop_hotkey"] = ""
+        elif isinstance(legacy, str) and legacy.strip():
+            mods, vk = parse_hotkey(legacy)
+            canon = format_hotkey(mods, vk)
+            if canon != _LEGACY_DEFAULT_STOP_HOTKEY:
+                out["play_stop_hotkey"] = canon
+
     if "record_mouse_move" in raw:
         out["record_mouse_move"] = bool(raw["record_mouse_move"])
     if "debug_log" in raw:

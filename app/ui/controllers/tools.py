@@ -1,5 +1,6 @@
 """Multi-Roblox toggle, toasts, hotkeys, 10-minute tasks timer, window arrange and password."""
 
+import contextlib
 import threading
 import time
 import tkinter as tk
@@ -77,16 +78,24 @@ class WindowToolsMixin:
     def _toggle_hotkeys(self, save: bool = True):
         if hasattr(self, "_build_all_hotkey_bindings"):
             bindings, labels = self._build_all_hotkey_bindings(include_launcher=bool(self.hotkeys_var.get()))
+            relaxed_ids = self._desired_relaxed_hotkey_ids() if hasattr(self, "_desired_relaxed_hotkey_ids") else set()
+            self._fg_relaxed_active = bool(relaxed_ids)
             self._hotkey_labels = labels
             if self.hotkey_mgr._thread and self.hotkey_mgr._thread.is_alive():
-                reg, failed = self.hotkey_mgr.reload(bindings)
+                reg, failed = self.hotkey_mgr.reload(bindings, relaxed_modifier_ids=relaxed_ids)
             else:
-                self.hotkey_mgr.reload(bindings)
+                self.hotkey_mgr.reload(bindings, relaxed_modifier_ids=relaxed_ids)
                 reg = self.hotkey_mgr.start() if bindings else []
                 failed = list(self.hotkey_mgr.failed_ids)
+            rec_hk = self.macro_settings.get("record_hotkey") or "F11"
+            play_stop_hk = (
+                self._get_play_stop_hotkey()
+                if hasattr(self, "_get_play_stop_hotkey")
+                else (self.macro_settings.get("play_stop_hotkey") or "Ctrl+Shift+P")
+            )
             if self.hotkeys_var.get():
                 if reg:
-                    msg = "Hotkeys ON: F4/F6–F10 · F11=Rec · Ctrl+Shift+F12=Stop All"
+                    msg = f"Hotkeys ON: F4/F6–F10 · {rec_hk}=Rec · {play_stop_hk}=Play/Stop"
                     if failed:
                         bad = ", ".join(labels.get(i, str(i)) for i in failed)
                         msg += f" (busy: {bad})"
@@ -94,9 +103,8 @@ class WindowToolsMixin:
                 else:
                     self._set_status("Could not register Global Hotkeys (keys may be in use by another app).", log=True)
             else:
-                stop_hk = self.macro_settings.get("emergency_stop_hotkey") or "Ctrl+Shift+F12"
                 self._set_status(
-                    f"Launcher hotkeys OFF (Emergency Stop {stop_hk} stays active).",
+                    f"Launcher hotkeys OFF (Stop {play_stop_hk} stays active).",
                     log=True,
                 )
         else:
@@ -157,9 +165,40 @@ class WindowToolsMixin:
             return
 
         def worker():
-            afk_windows = self.win_utils.anti_afk_roblox() if afk else None
+            macro_eng = getattr(self, "macro_engine", None)
+            afk_windows = None
+            if afk:
+                fg_hwnds: set[int] = set()
+                fg_active = False
+                if macro_eng is not None:
+                    active_hwnds_fn = getattr(macro_eng, "active_foreground_hwnds", None)
+                    if callable(active_hwnds_fn):
+                        raw_hwnds = active_hwnds_fn()
+                        if isinstance(raw_hwnds, (set, list, tuple)):
+                            fg_hwnds = {int(h) for h in raw_hwnds}
+                    has_fg_fn = getattr(macro_eng, "has_running_foreground_macro", None)
+                    fg_active = bool(fg_hwnds or (callable(has_fg_fn) and has_fg_fn()))
+
+                if fg_active:
+                    enum_fn = getattr(self.win_utils, "_enum_roblox_windows", None)
+                    all_win = enum_fn() if callable(enum_fn) else None
+                    # If all visible Roblox windows are already driven by the FG macro (or window list unavailable),
+                    # skip Anti-AFK cleanly; otherwise service ONLY non-target windows under maintenance pause.
+                    if not isinstance(all_win, list) or not fg_hwnds:
+                        self._append_log("[Periodic] Skipped Anti-AFK while a foreground macro is active.")
+                    else:
+                        non_target = [int(h) for h, _ in all_win if int(h) not in fg_hwnds]
+                        if not non_target:
+                            self._append_log("[Periodic] Skipped Anti-AFK (all Roblox windows driven by active foreground macro).")
+                        else:
+                            pause_fn = getattr(macro_eng, "foreground_maintenance_pause", None)
+                            pause_cm = pause_fn() if callable(pause_fn) else contextlib.nullcontext()
+                            with pause_cm:
+                                afk_windows = self.win_utils.anti_afk_roblox(skip_hwnds=fg_hwnds)
+                else:
+                    afk_windows = self.win_utils.anti_afk_roblox()
             trimmed = self.win_utils.trim_ram_roblox() if trim else None
-            if manual or afk_windows or trimmed:
+            if (manual or afk_windows or trimmed) and (afk_windows is not None or trimmed is not None):
                 self._set_status(periodic_result_message(trimmed, afk_windows), log=True)
 
         threading.Thread(target=worker, daemon=True).start()

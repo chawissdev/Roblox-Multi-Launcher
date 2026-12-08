@@ -148,6 +148,7 @@ class RobloxLauncherApp(
                 5: (0x78, lambda: self.after(0, lambda: self._minimize_all(show_toast=True))),
                 6: (0x79, lambda: self.after(0, lambda: self._restore_all(show_toast=True))),
             },
+            relaxed_modifier_ids=set(),
         )
 
         setup_minimal_styles(self)

@@ -72,65 +72,93 @@ class PresenceMixin:
             self.refresh_btn.config(state="disabled")
             self._set_status("Refreshing local clients & Live Presence...", log=False)
 
+        # Snapshot account references and pre-refresh runtime state on the UI thread (L4)
+        acc_snapshot = [
+            (acc, acc.get("_status"), tuple(acc.get("_pids") or ()), acc.get("_last_launch_ts"))
+            for acc in list(self.accounts)
+        ]
+
         def worker():
             try:
                 running_count = 0
                 idle_count = 0
                 ingame_count = 0
                 uid_resolved = False
+                pending_updates: list[tuple[dict, dict, object, tuple, object]] = []
 
                 with scan_session(self.win_utils):
                     claimed_pids = set()
-                    for acc in list(self.accounts):
+                    for acc, snap_status, snap_pids, snap_launch_ts in acc_snapshot:
+                        upd: dict = {}
                         uid = str(acc.get("user_id") or "")
                         if not uid and acc.get("cookie"):
                             try:
                                 info = RobloxAPI.get_authenticated_user(acc["cookie"])
                                 uid = str(info.get("id") or "")
                                 if uid:
-                                    acc["user_id"] = uid
+                                    upd["user_id"] = uid
                                     uid_resolved = True
                             except Exception:
                                 pass
 
                         pids = self.win_utils.find_roblox_pids_for_account(
-                            tracked_pids=acc.get("_pids") or [],
+                            tracked_pids=list(snap_pids),
                             tracker_id=acc.get("_tracker_id") or "",
                             user_id=uid,
                             exclude_pids=claimed_pids,
                         )
                         if pids:
-                            acc["_pids"] = pids
+                            upd["_pids"] = pids
                             claimed_pids.update(pids)
-                            acc["_status"] = "Running ✓"
+                            upd["_status"] = "Running ✓"
                             running_count += 1
                         else:
-                            acc["_pids"] = []
-                            if not str(acc.get("_status", "")).startswith("Error"):
-                                acc["_status"] = "Idle"
+                            upd["_pids"] = []
+                            if not str(snap_status or "").startswith("Error"):
+                                upd["_status"] = "Idle"
                             idle_count += 1
+                        pending_updates.append((acc, upd, snap_status, snap_pids, snap_launch_ts))
 
-                uids = [str(a.get("user_id") or "") for a in self.accounts if str(a.get("user_id") or "").isdigit()]
+                uids = [
+                    str(upd.get("user_id") or acc.get("user_id") or "")
+                    for acc, upd, _, _, _ in pending_updates
+                    if str(upd.get("user_id") or acc.get("user_id") or "").isdigit()
+                ]
+                presences = {}
                 presence_err = ""
                 if uids:
                     try:
                         presences = RobloxAPI.get_presences(uids, cookie=self._get_any_cookie())
                         self._last_presence_ts = time.monotonic()
-                        for acc in self.accounts:
-                            uid = str(acc.get("user_id") or "")
-                            if uid in presences:
-                                apply_presence_to_account(acc, presences[uid])
-                                if presences[uid].get("type") == 2:
-                                    ingame_count += 1
+                        for acc, upd, _, _, _ in pending_updates:
+                            uid = str(upd.get("user_id") or acc.get("user_id") or "")
+                            if uid in presences and presences[uid].get("type") == 2:
+                                ingame_count += 1
                     except Exception as e:
                         presence_err = str(e)
 
-                if uid_resolved:
-                    self.after(0, self._save_accounts)
-
                 def finish():
+                    # Apply mutations on the Tk main thread, skipping removed accounts or rows
+                    # whose runtime state changed (e.g. Launch/Watcher started) during the scan.
+                    live_ids = {id(a) for a in self.accounts}
+                    for acc, upd, snap_status, snap_pids, snap_launch_ts in pending_updates:
+                        if id(acc) not in live_ids:
+                            continue
+                        if "user_id" in upd and not acc.get("user_id"):
+                            acc["user_id"] = upd["user_id"]
+                        if (
+                            acc.get("_status") != snap_status
+                            or tuple(acc.get("_pids") or ()) != snap_pids
+                            or acc.get("_last_launch_ts") != snap_launch_ts
+                        ):
+                            continue
+                        acc.update(upd)
+                        uid = str(acc.get("user_id") or "")
+                        if uid in presences:
+                            apply_presence_to_account(acc, presences[uid])
+                    if uid_resolved:
+                        self._save_accounts()
                     self._refresh_table()
-                    self.refresh_btn.config(state="normal")
                     if not silent:
                         msg = f"Refreshed: {running_count} running locally, {ingame_count} in-game, {idle_count} idle."
                         if presence_err:
@@ -140,5 +168,7 @@ class PresenceMixin:
                 self.after(0, finish)
             finally:
                 self._presence_busy = False
+                if not silent:
+                    self.after(0, lambda: self.refresh_btn.config(state="normal"))
 
         threading.Thread(target=worker, daemon=True).start()

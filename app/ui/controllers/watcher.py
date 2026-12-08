@@ -51,7 +51,8 @@ class WatcherMixin:
 
     def _toggle_auto_relaunch(self, save: bool = True):
         self._cancel_watcher_timer()
-        if self.auto_relaunch_var.get():
+        self._watcher_enabled = bool(self.auto_relaunch_var.get())
+        if self._watcher_enabled:
             self._schedule_next_watcher_cycle()
             interval = self.watcher_interval_var.get().strip() or "30"
             mode = self.watcher_mode_var.get()
@@ -103,6 +104,7 @@ class WatcherMixin:
             cooldown = 90.0
         opts = snapshot_launch_options(self)
         watcher_on = bool(self.auto_relaunch_var.get())
+        self._watcher_enabled = watcher_on
 
         def worker():
             try:
@@ -214,7 +216,7 @@ class WatcherMixin:
                         prepared = False
                         total_q = len(relaunch_queue)
                         for pos, (_, acc, reason, _stale_pids) in enumerate(relaunch_queue, start=1):
-                            if self.is_launching or (not watcher_on and not manual):
+                            if self.is_launching or (not getattr(self, "_watcher_enabled", watcher_on) and not manual):
                                 break
                             uname = acc.get("username", "Unknown")
                             uid = str(acc.get("user_id") or "")

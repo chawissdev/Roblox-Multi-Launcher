@@ -385,6 +385,165 @@ class MacroAppIntegrationTests(unittest.TestCase):
             finally:
                 app_config.configure_data_dir(orig_dir)
 
+    def test_unified_play_stop_hotkey_ctrl_shift_p_toggles_play_and_stop(self):
+        """Ctrl+Shift+P plays selected macro when idle, stops running macro/recording, and respects guards."""
+        from app.core.macro_model import MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT
+        from app.services.macro_engine import MacroEngine
+        from app.system.bg_input import FakeInput
+        from app.system.input_recorder import DEFAULT_IGNORED_HOTKEYS
+        from app.ui.main_window import RobloxLauncherApp
+
+        self.assertIn("Ctrl+Shift+P", DEFAULT_IGNORED_HOTKEYS)
+
+        orig_dir = app_config.DATA_DIR
+        with tempfile.TemporaryDirectory() as td:
+            _seed_empty_accounts(td)
+            app_config.configure_data_dir(td)
+            try:
+                with mock.patch("app.ui.main_window.WindowsUtils", _NoOpWinUtils), mock.patch.object(
+                    RobloxLauncherApp, "_rescan_roblox_version", lambda self, silent=False: None
+                ), mock.patch.object(
+                    RobloxLauncherApp, "_refresh_statuses", lambda self, silent=False: None
+                ):
+                    app = RobloxLauncherApp()
+                    app.withdraw()
+                    try:
+                        # Default Play/Stop hotkey is Ctrl+Shift+P (mods=Ctrl|Shift|NoRepeat, vk=0x50)
+                        self.assertEqual(app._get_play_stop_hotkey(), "Ctrl+Shift+P")
+                        self.assertIn("Play/Stop: Ctrl+Shift+P", app.macro_global_hk_var.get())
+                        self.assertIn("Ctrl+Shift+P", app._collect_reserved_hotkeys())
+
+                        m = Macro(
+                            name="Toggle Target",
+                            delivery_mode="foreground",
+                            steps=[MacroStep("key_tap", {"key": "W", "hold_ms": 20})],
+                        )
+                        app.macros.append(m)
+                        app._selected_macro_id = m.id
+                        app._sync_macro_ui()
+
+                        bindings, labels = app._build_all_hotkey_bindings()
+                        mods, vk, cb = bindings[101]
+                        self.assertEqual(mods, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT)
+                        self.assertEqual(vk, 0x50)
+                        self.assertEqual(labels[101], "Ctrl+Shift+P (Play/Stop)")
+
+                        # Track start/stop via stubbed engine state
+                        running = {"ids": set()}
+                        started_calls = []
+                        stopped_calls = []
+                        scheduled = []
+
+                        app.after = lambda _ms, fn, *a: scheduled.append(fn)
+                        app.macro_engine.running_macro_ids = lambda: set(running["ids"])
+
+                        def _fake_start(macro, **kw):
+                            running["ids"].add(macro.id)
+                            started_calls.append((macro.id, kw.get("wait_release_vks")))
+                            return True, f"Started '{macro.name}'"
+
+                        def _fake_stop_all(wait_timeout=0.0):
+                            n = len(running["ids"])
+                            running["ids"].clear()
+                            stopped_calls.append(n)
+                            return n
+
+                        app.macro_engine.start_macro = _fake_start
+                        app.macro_engine.stop_all = _fake_stop_all
+
+                        # 1) Idle + Global Hotkeys ON -> Ctrl+Shift+P starts selected macro with release VKs
+                        cb()
+                        while scheduled:
+                            scheduled.pop(0)()
+                        self.assertEqual(len(started_calls), 1)
+                        self.assertEqual(started_calls[0][0], m.id)
+                        self.assertEqual(started_calls[0][1], (0x11, 0x10, 0x50))
+                        self.assertIn(m.id, running["ids"])
+
+                        # 2) Running -> pressing Ctrl+Shift+P again stops immediately on hotkey thread
+                        cb()
+                        while scheduled:
+                            scheduled.pop(0)()
+                        self.assertEqual(running["ids"], set())
+                        self.assertEqual(len(started_calls), 1)
+                        self.assertEqual(stopped_calls[-1], 1)
+
+                        # 3) Rapid double-tap guard: if already running when idle callback executes, it stops
+                        running["ids"].add(m.id)
+                        app._on_play_stop_hotkey_idle(MOD_CONTROL | MOD_SHIFT, 0x50)
+                        self.assertEqual(running["ids"], set())
+                        self.assertEqual(len(started_calls), 1)
+
+                        # 4) Recording active -> stops recording instead of starting playback
+                        rec_stopped = []
+                        app.input_recorder._running = True
+                        orig_toggle_rec = app._toggle_macro_record
+                        app._toggle_macro_record = lambda: (
+                            setattr(app.input_recorder, "_running", False) or rec_stopped.append(True)
+                        )
+                        try:
+                            cb()
+                            while scheduled:
+                                scheduled.pop(0)()
+                        finally:
+                            app._toggle_macro_record = orig_toggle_rec
+                        self.assertEqual(len(rec_stopped), 1)
+                        self.assertEqual(len(started_calls), 1)
+
+                        # 5) Capture dialog open -> does not start macro when idle
+                        app._capture_dialog_open = True
+                        cb()
+                        while scheduled:
+                            scheduled.pop(0)()
+                        self.assertEqual(len(started_calls), 1)
+                        app._capture_dialog_open = False
+
+                        # 6) Global Hotkeys OFF -> does NOT start when idle, yet STILL stops running macro
+                        app.hotkeys_var.set(False)
+                        cb()
+                        while scheduled:
+                            scheduled.pop(0)()
+                        self.assertEqual(len(started_calls), 1)
+
+                        running["ids"].add(m.id)
+                        cb()
+                        while scheduled:
+                            scheduled.pop(0)()
+                        self.assertEqual(running["ids"], set())
+                        self.assertEqual(stopped_calls[-1], 1)
+                    finally:
+                        app._on_close()
+            finally:
+                app_config.configure_data_dir(orig_dir)
+
+        # 7) Engine waits for Ctrl+Shift+P release via GetAsyncKeyState before sending step 1
+        polls = {"n": 0}
+        now = {"t": 0.0}
+
+        class _FakeU32:
+            def GetAsyncKeyState(self, vk):
+                polls["n"] += 1
+                # Held down for first 2 polls, then released
+                return -32768 if (polls["n"] <= 2 and vk == 0x10) else 0
+
+        class _FakeWU:
+            is_windows = True
+            user32 = _FakeU32()
+
+        fake = FakeInput(windows={101: (800, 600, False)}, mode="foreground")
+        eng = MacroEngine(
+            win_utils=_FakeWU(),
+            input_factory=lambda _m: fake,
+            clock=lambda: now["t"],
+            wait_fn=lambda ev, sec: (now.__setitem__("t", now["t"] + sec) or ev.is_set()),
+        )
+        m2 = Macro(name="WaitRel", delivery_mode="foreground", steps=[MacroStep("key_tap", {"key": "A", "hold_ms": 10})])
+        ok, _ = eng.start_macro(m2, explicit_hwnds=[101], wait_release_vks=(0x11, 0x10, 0x50))
+        self.assertTrue(ok)
+        self.assertTrue(eng.wait_for_macro(m2.id, timeout=2.0))
+        self.assertGreaterEqual(polls["n"], 3)
+        self.assertIn((101, "key_down", 0x41), fake.events)
+
 
 if __name__ == "__main__":
     unittest.main()

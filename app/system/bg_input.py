@@ -10,8 +10,10 @@ import contextlib
 import ctypes
 import ctypes.wintypes as wintypes
 import logging
+import os
 import struct
 import sys
+import threading
 import time
 from typing import Callable
 
@@ -124,6 +126,57 @@ def per_monitor_dpi_v2(user32=None):
                 fn(prev)
             except Exception:
                 pass
+
+
+def high_res_event_wait(stop_event: threading.Event, seconds: float) -> bool:
+    """High-resolution interruptible wait using perf_counter deadline + hybrid sleep.
+
+    On Windows, threading.Event.wait() uses the coarse ~15.6ms system timer tick, making
+    short waits (15-60ms) overshoot by +10-15ms. Python's time.sleep() uses a high-res
+    waitable timer, so we block with Event.wait() for the bulk (>37ms) and finish with
+    short time.sleep() slices while checking stop_event.
+    """
+    if seconds <= 0:
+        return stop_event.is_set()
+    if stop_event.is_set():
+        return True
+    deadline = time.perf_counter() + seconds
+    coarse = seconds - 0.032
+    if coarse > 0.005:
+        if stop_event.wait(timeout=coarse):
+            return True
+    while True:
+        if stop_event.is_set():
+            return True
+        rem = deadline - time.perf_counter()
+        if rem <= 0:
+            return False
+        time.sleep(min(0.005, rem))
+
+
+def _map_vk_with_layout(user32, hwnd: int, vk: int) -> int:
+    """Resolve scan code using the target window thread's keyboard layout when available."""
+    if user32 is None:
+        return 0
+    if hwnd:
+        get_tid = getattr(user32, "GetWindowThreadProcessId", None)
+        get_kl = getattr(user32, "GetKeyboardLayout", None)
+        map_ex = getattr(user32, "MapVirtualKeyExW", None)
+        if callable(get_tid) and callable(get_kl) and callable(map_ex):
+            try:
+                tid = int(get_tid(hwnd, None) or 0)
+                if tid:
+                    hkl = get_kl(tid)
+                    if hkl:
+                        return int(map_ex(vk, 0, hkl)) & 0xFF
+            except Exception:
+                pass
+    if hasattr(user32, "MapVirtualKeyW"):
+        try:
+            return int(user32.MapVirtualKeyW(vk, 0)) & 0xFF
+        except Exception:
+            return 0
+    return 0
 
 
 def build_key_lparam(
@@ -299,12 +352,14 @@ class BackgroundInput:
 
     def key_down(self, hwnd: int, key: str | int) -> bool:
         vk = vk_from_name(key) if isinstance(key, str) else int(key)
-        lp = build_key_lparam(vk, is_up=False, map_vk=self._map_vk)
+        scan = self._map_vk(vk, 0) if self._map_vk_fn is not None else _map_vk_with_layout(self.user32, hwnd, vk)
+        lp = build_key_lparam(vk, is_up=False, scan_code=scan)
         return self._post(hwnd, WM_KEYDOWN, vk, lp)
 
     def key_up(self, hwnd: int, key: str | int) -> bool:
         vk = vk_from_name(key) if isinstance(key, str) else int(key)
-        lp = build_key_lparam(vk, is_up=True, map_vk=self._map_vk)
+        scan = self._map_vk(vk, 0) if self._map_vk_fn is not None else _map_vk_with_layout(self.user32, hwnd, vk)
+        lp = build_key_lparam(vk, is_up=True, scan_code=scan)
         return self._post(hwnd, WM_KEYUP, vk, lp)
 
     def send_char(self, hwnd: int, code_unit: int) -> bool:
@@ -326,7 +381,13 @@ class BackgroundInput:
             if not self.send_char(hwnd, unit):
                 ok = False
                 break
-            if delay_s > 0 and idx + 1 < len(units):
+            # Never sleep between a UTF-16 high surrogate and its low surrogate
+            is_surrogate_pair = (
+                0xD800 <= unit <= 0xDBFF
+                and idx + 1 < len(units)
+                and 0xDC00 <= units[idx + 1] <= 0xDFFF
+            )
+            if delay_s > 0 and idx + 1 < len(units) and not is_surrogate_pair:
                 if wait_fn is not None:
                     if wait_fn(delay_s):
                         break
@@ -414,6 +475,8 @@ class ForegroundInput:
         approach_steps: int = 3,
         approach_step_ms: int = 18,
         sleep_fn: Callable[[float], None] | None = None,
+        on_focus_skip: Callable[[int, str], None] | None = None,
+        clock: Callable[[], float] | None = None,
     ):
         self.win_utils = win_utils
         self.user32 = user32 or (getattr(win_utils, "user32", None) if win_utils is not None else None)
@@ -421,11 +484,167 @@ class ForegroundInput:
         self.approach_steps = max(1, int(approach_steps))
         self.approach_step_ms = max(0, int(approach_step_ms))
         self._sleep_fn = sleep_fn or time.sleep
+        self._clock = clock or time.perf_counter
+        self.on_focus_skip = on_focus_skip
+        self.should_pause_fn: Callable[[], bool] | None = None
+        self.skip_fg_restore: bool = False
+        self.last_skip_reason: str = ""
         self._last_refocus_ts: dict[int, float] = {}
+        self._refocus_fail_count: dict[int, int] = {}
+        self._rapid_steal_count: dict[int, int] = {}
+        self._last_focus_ok_ts: dict[int, float] = {}
+        self._last_skip_notify_ts: dict[int, float] = {}
+        self._skip_notified_reason: dict[int, str] = {}
+        # Per-instance batch state; MacroEngine enforces at most one FG macro thread at a time.
+        self._batch_depth: int = 0
+        self._batch_prev_fg: int = 0
+        self._batch_prev_cursor: tuple[int, int] | None = None
+        self._batch_minimized_hwnds: list[int] = []
 
     def _log(self, fmt: str, *args) -> None:
         if self.logger is not None:
             self.logger.debug(fmt, *args)
+
+    def _is_hwnd_focused(self, hwnd: int) -> bool:
+        if sys.platform != "win32" or self.user32 is None or not hwnd:
+            return False
+        fg = int(self.user32.GetForegroundWindow() or 0)
+        if not fg:
+            return False
+        if fg == int(hwnd):
+            return True
+        get_anc = getattr(self.user32, "GetAncestor", None)
+        if callable(get_anc):
+            try:
+                fg_root = int(get_anc(fg, 2) or fg)  # GA_ROOT = 2
+                tgt_root = int(get_anc(hwnd, 2) or hwnd)
+                return fg_root == tgt_root
+            except Exception:
+                return False
+        return False
+
+    def is_focused(self, hwnd: int) -> bool:
+        """Public focus check for engine hold-monitoring (returns True when user32 is mocked out)."""
+        if sys.platform != "win32" or self.user32 is None:
+            return True
+        return self._is_hwnd_focused(hwnd)
+
+    def _is_own_process_foreground(self) -> bool:
+        if sys.platform != "win32" or self.user32 is None:
+            return False
+        fg = int(self.user32.GetForegroundWindow() or 0)
+        if not fg:
+            return False
+        get_pid = getattr(self.user32, "GetWindowThreadProcessId", None)
+        if not callable(get_pid):
+            return False
+        pid = wintypes.DWORD(0)
+        try:
+            get_pid(fg, ctypes.byref(pid))
+        except Exception:
+            return False
+        return int(pid.value) == os.getpid()
+
+    def is_own_process_foreground(self) -> bool:
+        """Public check whether this Launcher process currently owns Windows foreground focus."""
+        return self._is_own_process_foreground()
+
+    def focus_loss_reason(self, hwnd: int) -> str:
+        if self._is_own_process_foreground():
+            return "launcher_focused"
+        return "focus_refused"
+
+    def _notify_focus_skip(self, hwnd: int, reason: str, now: float) -> None:
+        cb = self.on_focus_skip
+        if not callable(cb):
+            return
+        prev_reason = self._skip_notified_reason.get(hwnd)
+        last_ts = self._last_skip_notify_ts.get(hwnd, -1e9)
+        if prev_reason != reason or (now - last_ts) >= 3.0:
+            self._skip_notified_reason[hwnd] = reason
+            self._last_skip_notify_ts[hwnd] = now
+            try:
+                cb(hwnd, reason)
+            except Exception:
+                pass
+
+    def _verify_focus(self, hwnd: int, clock: Callable[[], float] | None = None) -> bool:
+        """Ensure `hwnd` is foreground before dispatching SendInput; never send to wrong window."""
+        if callable(self.should_pause_fn) and self.should_pause_fn():
+            self.last_skip_reason = "paused"
+            return False
+        if sys.platform != "win32" or self.user32 is None:
+            self.last_skip_reason = ""
+            return True
+        if self._is_hwnd_focused(hwnd):
+            self.last_skip_reason = ""
+            self._refocus_fail_count.pop(hwnd, None)
+            self._skip_notified_reason.pop(hwnd, None)
+            return True
+        return self.ensure_focus(hwnd, clock=clock or self._clock)
+
+    def _capture_cursor(self) -> tuple[int, int] | None:
+        if sys.platform != "win32" or self.user32 is None:
+            return None
+        try:
+            with per_monitor_dpi_v2(self.user32):
+                pt = _POINT()
+                if self.user32.GetCursorPos(ctypes.byref(pt)):
+                    return (int(pt.x), int(pt.y))
+        except Exception:
+            pass
+        return None
+
+    def _restore_cursor_and_fg(self, prev_cursor: tuple[int, int] | None, prev_fg: int, skip_hwnd: int = 0) -> None:
+        if sys.platform != "win32" or self.user32 is None:
+            return
+        if prev_cursor is not None:
+            try:
+                with per_monitor_dpi_v2(self.user32):
+                    self.user32.SetCursorPos(prev_cursor[0], prev_cursor[1])
+            except Exception:
+                pass
+        if self.skip_fg_restore:
+            return
+        try:
+            if prev_fg and int(prev_fg) != int(skip_hwnd) and self.user32.IsWindow(prev_fg):
+                if self.win_utils is not None and hasattr(self.win_utils, "_focus_window"):
+                    self.win_utils._focus_window(prev_fg)
+                else:
+                    self.user32.SetForegroundWindow(prev_fg)
+        except Exception:
+            pass
+
+    @contextlib.contextmanager
+    def batch_session(self):
+        """Wrap a multi-window foreground run so prev focus/cursor and minimized state restore once."""
+        if sys.platform != "win32" or self.user32 is None:
+            yield
+            return
+        outermost = self._batch_depth == 0
+        if outermost:
+            self._batch_prev_fg = int(self.user32.GetForegroundWindow() or 0)
+            self._batch_prev_cursor = self._capture_cursor()
+            self._batch_minimized_hwnds = []
+        self._batch_depth += 1
+        try:
+            yield
+        finally:
+            self._batch_depth -= 1
+            if outermost:
+                prev_fg = self._batch_prev_fg
+                prev_cursor = self._batch_prev_cursor
+                minimized_hwnds = list(self._batch_minimized_hwnds)
+                self._batch_prev_fg = 0
+                self._batch_prev_cursor = None
+                self._batch_minimized_hwnds = []
+                for mh in minimized_hwnds:
+                    try:
+                        if self.user32.IsWindow(mh):
+                            self.user32.ShowWindow(mh, 6)  # SW_MINIMIZE
+                    except Exception:
+                        pass
+                self._restore_cursor_and_fg(prev_cursor, prev_fg)
 
     def is_window(self, hwnd: int) -> bool:
         if not hwnd or self.user32 is None:
@@ -463,52 +682,51 @@ class ForegroundInput:
             yield {"hwnd": hwnd, "mode": self.mode, "focused": False, "was_minimized": False}
             return
 
-        prev_fg = self.user32.GetForegroundWindow()
+        in_batch = self._batch_depth > 0
+        prev_fg = 0 if in_batch else int(self.user32.GetForegroundWindow() or 0)
         was_min = bool(self.user32.IsIconic(hwnd))
-        prev_cursor = None
-        try:
-            with per_monitor_dpi_v2(self.user32):
-                pt = _POINT()
-                if self.user32.GetCursorPos(ctypes.byref(pt)):
-                    prev_cursor = (int(pt.x), int(pt.y))
-        except Exception:
-            prev_cursor = None
+        if in_batch and was_min and hwnd not in self._batch_minimized_hwnds:
+            self._batch_minimized_hwnds.append(hwnd)
+        prev_cursor = None if in_batch else self._capture_cursor()
 
         focused = False
         try:
             if was_min:
                 self.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-                time.sleep(0.05)
+                self._sleep_fn(0.05)
+                for _ in range(3):
+                    if not self.user32.IsIconic(hwnd):
+                        break
+                    self._sleep_fn(0.03)
             if self.win_utils is not None and hasattr(self.win_utils, "_focus_window"):
                 self.win_utils._focus_window(hwnd)
             else:
                 self.user32.BringWindowToTop(hwnd)
                 self.user32.SetForegroundWindow(hwnd)
-            time.sleep(0.03)
-            focused = int(self.user32.GetForegroundWindow() or 0) == int(hwnd)
+            self._sleep_fn(0.03)
+            focused = self._is_hwnd_focused(hwnd)
+            now = self._clock()
             if not focused:
+                reason = self.focus_loss_reason(hwnd)
+                self.last_skip_reason = reason
+                self._last_refocus_ts[hwnd] = now
+                self._refocus_fail_count[hwnd] = self._refocus_fail_count.get(hwnd, 0) + 1
+                self._notify_focus_skip(hwnd, reason, now)
                 self._log("fg focus refused/pending for hwnd=%s", hwnd)
+            else:
+                self.last_skip_reason = ""
+                self._refocus_fail_count.pop(hwnd, None)
+                self._skip_notified_reason.pop(hwnd, None)
+                self._last_focus_ok_ts[hwnd] = now
             yield {"hwnd": hwnd, "mode": self.mode, "focused": focused, "was_minimized": was_min}
         finally:
-            if prev_cursor is not None:
+            if not in_batch:
                 try:
-                    with per_monitor_dpi_v2(self.user32):
-                        self.user32.SetCursorPos(prev_cursor[0], prev_cursor[1])
+                    if was_min and self.user32.IsWindow(hwnd):
+                        self.user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
                 except Exception:
                     pass
-            try:
-                if was_min and self.user32.IsWindow(hwnd):
-                    self.user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
-            except Exception:
-                pass
-            try:
-                if prev_fg and int(prev_fg) != int(hwnd) and self.user32.IsWindow(prev_fg):
-                    if self.win_utils is not None and hasattr(self.win_utils, "_focus_window"):
-                        self.win_utils._focus_window(prev_fg)
-                    else:
-                        self.user32.SetForegroundWindow(prev_fg)
-            except Exception:
-                pass
+                self._restore_cursor_and_fg(prev_cursor, prev_fg, skip_hwnd=hwnd)
 
     def ensure_focus(
         self,
@@ -517,15 +735,50 @@ class ForegroundInput:
         min_retry_sec: float = 0.75,
         clock: Callable[[], float] | None = None,
     ) -> bool:
-        """Fast check that `hwnd` still has focus; re-focus only if lost and outside cooldown."""
+        """Fast check that `hwnd` still has focus; re-focus with backoff, never stealing from Launcher."""
+        if callable(self.should_pause_fn) and self.should_pause_fn():
+            self.last_skip_reason = "paused"
+            return False
         if sys.platform != "win32" or self.user32 is None or not self.is_window(hwnd):
+            self.last_skip_reason = "window_closed" if (sys.platform == "win32" and self.user32 is not None) else ""
             return False
-        if int(self.user32.GetForegroundWindow() or 0) == int(hwnd):
+        now = (clock or self._clock)()
+        if self._is_hwnd_focused(hwnd):
+            self.last_skip_reason = ""
+            self._refocus_fail_count.pop(hwnd, None)
+            self._skip_notified_reason.pop(hwnd, None)
+            last_ok = self._last_focus_ok_ts.get(hwnd)
+            if last_ok is None:
+                self._last_focus_ok_ts[hwnd] = now
+            elif (now - last_ok) >= 5.0:
+                self._rapid_steal_count.pop(hwnd, None)
             return True
-        now = (clock or time.monotonic)()
-        last = self._last_refocus_ts.get(hwnd)
-        if last is not None and (now - last) < max(0.0, float(min_retry_sec)):
+
+        # Never fight the Launcher's own window so Stop / UI buttons always respond cleanly
+        if self._is_own_process_foreground():
+            self.last_skip_reason = "launcher_focused"
+            self._notify_focus_skip(hwnd, "launcher_focused", now)
+            self._log("fg skip refocus (launcher focused) hwnd=%s", hwnd)
             return False
+
+        base_cd = max(0.0, float(min_retry_sec))
+        fails = self._refocus_fail_count.get(hwnd, 0)
+        steals = self._rapid_steal_count.get(hwnd, 0)
+        fail_mult = min(8, 1 << fails) if fails > 0 else 1
+        steal_mult = min(6, 1 << (steals - 2)) if steals >= 3 else 1
+        eff_cd = base_cd * max(fail_mult, steal_mult)
+
+        last = self._last_refocus_ts.get(hwnd)
+        if last is not None and (now - last) < eff_cd:
+            self.last_skip_reason = "focus_refused"
+            self._notify_focus_skip(hwnd, "focus_refused", now)
+            return False
+
+        if last is not None and (now - last) < 3.0 and fails == 0:
+            self._rapid_steal_count[hwnd] = steals + 1
+        elif last is None or (now - last) >= 5.0:
+            self._rapid_steal_count.pop(hwnd, None)
+
         self._last_refocus_ts[hwnd] = now
         try:
             if self.user32.IsIconic(hwnd):
@@ -539,8 +792,23 @@ class ForegroundInput:
             self._sleep_fn(0.03)
         except Exception:
             pass
-        focused = int(self.user32.GetForegroundWindow() or 0) == int(hwnd)
-        self._log("fg auto-refocus hwnd=%s focused=%s", hwnd, focused)
+        focused = self._is_hwnd_focused(hwnd)
+        if focused:
+            self.last_skip_reason = ""
+            self._refocus_fail_count.pop(hwnd, None)
+            self._skip_notified_reason.pop(hwnd, None)
+            self._last_focus_ok_ts[hwnd] = now
+        else:
+            self.last_skip_reason = "focus_refused"
+            self._refocus_fail_count[hwnd] = fails + 1
+            self._notify_focus_skip(hwnd, "focus_refused", now)
+        self._log(
+            "fg auto-refocus hwnd=%s focused=%s fails=%s steals=%s",
+            hwnd,
+            focused,
+            self._refocus_fail_count.get(hwnd, 0),
+            self._rapid_steal_count.get(hwnd, 0),
+        )
         return focused
 
     def _send_inputs(self, inputs) -> bool:
@@ -552,9 +820,13 @@ class ForegroundInput:
 
     def key_down(self, hwnd: int, key: str | int) -> bool:
         if sys.platform != "win32" or not self.is_window(hwnd):
+            self.last_skip_reason = "window_closed"
+            return False
+        if not self._verify_focus(hwnd):
+            self._log("fg skip key_down (not focused) hwnd=%s key=%s", hwnd, key)
             return False
         vk = vk_from_name(key) if isinstance(key, str) else int(key)
-        scan = int(self.user32.MapVirtualKeyW(vk, 0)) & 0xFF
+        scan = _map_vk_with_layout(self.user32, hwnd, vk)
         flags = KEYEVENTF_EXTENDEDKEY if vk in EXTENDED_VKS else 0
         inp = (_INPUT * 1)()
         inp[0].type = INPUT_KEYBOARD
@@ -565,10 +837,11 @@ class ForegroundInput:
         return self._send_inputs(inp)
 
     def key_up(self, hwnd: int, key: str | int) -> bool:
-        if sys.platform != "win32" or not self.is_window(hwnd):
+        # Always release globally-injected OS key state even if target window closed or lost focus
+        if sys.platform != "win32" or self.user32 is None:
             return False
         vk = vk_from_name(key) if isinstance(key, str) else int(key)
-        scan = int(self.user32.MapVirtualKeyW(vk, 0)) & 0xFF
+        scan = _map_vk_with_layout(self.user32, hwnd, vk)
         flags = KEYEVENTF_KEYUP | (KEYEVENTF_EXTENDEDKEY if vk in EXTENDED_VKS else 0)
         inp = (_INPUT * 1)()
         inp[0].type = INPUT_KEYBOARD
@@ -580,6 +853,10 @@ class ForegroundInput:
 
     def send_char(self, hwnd: int, code_unit: int) -> bool:
         if sys.platform != "win32" or not self.is_window(hwnd):
+            self.last_skip_reason = "window_closed"
+            return False
+        if not self._verify_focus(hwnd):
+            self._log("fg skip unicode (not focused) hwnd=%s code_unit=0x%04X", hwnd, int(code_unit) & 0xFFFF)
             return False
         cu = int(code_unit) & 0xFFFF
         inp = (_INPUT * 2)()
@@ -594,6 +871,41 @@ class ForegroundInput:
         self._log("fg unicode hwnd=%s code_unit=0x%04X", hwnd, cu)
         return self._send_inputs(inp)
 
+    def send_surrogate_pair(self, hwnd: int, high: int, low: int) -> bool:
+        """Atomically send a UTF-16 surrogate pair in a single SendInput batch so it can never split."""
+        if sys.platform != "win32" or not self.is_window(hwnd):
+            self.last_skip_reason = "window_closed"
+            return False
+        if not self._verify_focus(hwnd):
+            self._log(
+                "fg skip unicode pair (not focused) hwnd=%s pair=0x%04X,0x%04X",
+                hwnd,
+                int(high) & 0xFFFF,
+                int(low) & 0xFFFF,
+            )
+            return False
+        hi = int(high) & 0xFFFF
+        lo = int(low) & 0xFFFF
+        inp = (_INPUT * 4)()
+        inp[0].type = INPUT_KEYBOARD
+        inp[0].u.ki.wVk = 0
+        inp[0].u.ki.wScan = hi
+        inp[0].u.ki.dwFlags = KEYEVENTF_UNICODE
+        inp[1].type = INPUT_KEYBOARD
+        inp[1].u.ki.wVk = 0
+        inp[1].u.ki.wScan = hi
+        inp[1].u.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
+        inp[2].type = INPUT_KEYBOARD
+        inp[2].u.ki.wVk = 0
+        inp[2].u.ki.wScan = lo
+        inp[2].u.ki.dwFlags = KEYEVENTF_UNICODE
+        inp[3].type = INPUT_KEYBOARD
+        inp[3].u.ki.wVk = 0
+        inp[3].u.ki.wScan = lo
+        inp[3].u.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
+        self._log("fg unicode pair hwnd=%s pair=0x%04X,0x%04X", hwnd, hi, lo)
+        return self._send_inputs(inp)
+
     def type_text(
         self,
         hwnd: int,
@@ -606,11 +918,25 @@ class ForegroundInput:
             return True
         ok = True
         delay_s = max(0.0, float(interval_ms) / 1000.0)
-        for idx, unit in enumerate(units):
-            if not self.send_char(hwnd, unit):
-                ok = False
-                break
-            if delay_s > 0 and idx + 1 < len(units):
+        idx = 0
+        while idx < len(units):
+            unit = units[idx]
+            is_surrogate_pair = (
+                0xD800 <= unit <= 0xDBFF
+                and idx + 1 < len(units)
+                and 0xDC00 <= units[idx + 1] <= 0xDFFF
+            )
+            if is_surrogate_pair:
+                if not self.send_surrogate_pair(hwnd, unit, units[idx + 1]):
+                    ok = False
+                    break
+                idx += 2
+            else:
+                if not self.send_char(hwnd, unit):
+                    ok = False
+                    break
+                idx += 1
+            if delay_s > 0 and idx < len(units):
                 if wait_fn is not None:
                     if wait_fn(delay_s):
                         break
@@ -629,12 +955,17 @@ class ForegroundInput:
             vy = int(self.user32.GetSystemMetrics(SM_YVIRTUALSCREEN))
             vw = max(1, int(self.user32.GetSystemMetrics(SM_CXVIRTUALSCREEN)))
             vh = max(1, int(self.user32.GetSystemMetrics(SM_CYVIRTUALSCREEN)))
-            nx = int(round(((pt.x - vx) * 65535) / max(1, vw - 1)))
-            ny = int(round(((pt.y - vy) * 65535) / max(1, vh - 1)))
+            # Map to pixel center so Windows's floor(dx * vw / 65536) lands on exact pixel
+            nx = int((((pt.x - vx) + 0.5) * 65536.0) / vw)
+            ny = int((((pt.y - vy) + 0.5) * 65536.0) / vh)
             return (max(0, min(65535, nx)), max(0, min(65535, ny)))
 
     def mouse_move(self, hwnd: int, x: int, y: int) -> bool:
         if sys.platform != "win32" or not self.is_window(hwnd):
+            self.last_skip_reason = "window_closed"
+            return False
+        if not self._verify_focus(hwnd):
+            self._log("fg skip mouse_move (not focused) hwnd=%s client=(%s,%s)", hwnd, x, y)
             return False
         pos = self._client_to_abs_virtual(hwnd, x, y)
         if pos is None:
@@ -647,24 +978,66 @@ class ForegroundInput:
         self._log("fg mouse_move hwnd=%s client=(%s,%s) abs=%s", hwnd, x, y, pos)
         return self._send_inputs(inp)
 
-    def _glide_to_target(self, hwnd: int, x: int, y: int) -> bool:
+    def _glide_to_target(self, hwnd: int, x: int, y: int, stop_event=None) -> bool:
         """Glide cursor through 2-3 small approach moves so Roblox detects hover before click (N1)."""
         w, h = self.get_client_size(hwnd)
         pts = compute_approach_points(x, y, w, h, steps=self.approach_steps)
         delay_s = self.approach_step_ms / 1000.0
         ok = True
         for idx, (ax, ay) in enumerate(pts):
+            if stop_event is not None and stop_event.is_set():
+                self.last_skip_reason = "stopped"
+                return False
+            if not self.is_window(hwnd):
+                self.last_skip_reason = "window_closed"
+                return False
             ok = self.mouse_move(hwnd, ax, ay) and ok
+            if not ok:
+                return False
             if delay_s > 0 and idx + 1 < len(pts):
-                self._sleep_fn(delay_s)
+                if stop_event is not None:
+                    if high_res_event_wait(stop_event, delay_s):
+                        self.last_skip_reason = "stopped"
+                        return False
+                else:
+                    self._sleep_fn(delay_s)
         if delay_s > 0:
-            self._sleep_fn(delay_s)
+            if stop_event is not None:
+                if high_res_event_wait(stop_event, delay_s):
+                    self.last_skip_reason = "stopped"
+                    return False
+            else:
+                self._sleep_fn(delay_s)
         return ok
 
-    def mouse_down(self, hwnd: int, button: str, x: int, y: int) -> bool:
+    def mouse_down(
+        self,
+        hwnd: int,
+        button: str,
+        x: int,
+        y: int,
+        *,
+        glide: bool = True,
+        stop_event=None,
+    ) -> bool:
         if sys.platform != "win32" or not self.is_window(hwnd):
+            self.last_skip_reason = "window_closed"
             return False
-        self._glide_to_target(hwnd, x, y)
+        if not self._verify_focus(hwnd):
+            self._log("fg skip mouse_down (not focused) hwnd=%s button=%s", hwnd, button)
+            return False
+        if glide:
+            if not self._glide_to_target(hwnd, x, y, stop_event=stop_event):
+                return False
+        else:
+            if not self.mouse_move(hwnd, x, y):
+                return False
+        if stop_event is not None and stop_event.is_set():
+            self.last_skip_reason = "stopped"
+            return False
+        if not self._verify_focus(hwnd):
+            self._log("fg skip mouse_down after move (not focused) hwnd=%s button=%s", hwnd, button)
+            return False
         down_flag, _ = _SENDINPUT_MOUSE_FLAGS[button]
         inp = (_INPUT * 1)()
         inp[0].type = INPUT_MOUSE
@@ -673,9 +1046,11 @@ class ForegroundInput:
         return self._send_inputs(inp)
 
     def mouse_up(self, hwnd: int, button: str, x: int, y: int) -> bool:
-        if sys.platform != "win32" or not self.is_window(hwnd):
+        # Always release globally-injected OS mouse button state even if target closed/unfocused
+        if sys.platform != "win32":
             return False
-        self.mouse_move(hwnd, x, y)
+        if self.is_window(hwnd) and (self.user32 is None or self._is_hwnd_focused(hwnd)):
+            self.mouse_move(hwnd, x, y)
         _, up_flag = _SENDINPUT_MOUSE_FLAGS[button]
         inp = (_INPUT * 1)()
         inp[0].type = INPUT_MOUSE
@@ -685,8 +1060,13 @@ class ForegroundInput:
 
     def mouse_wheel(self, hwnd: int, delta: int, x: int, y: int) -> bool:
         if sys.platform != "win32" or not self.is_window(hwnd):
+            self.last_skip_reason = "window_closed"
             return False
-        self.mouse_move(hwnd, x, y)
+        if not self._verify_focus(hwnd):
+            self._log("fg skip mouse_wheel (not focused) hwnd=%s delta=%s", hwnd, delta)
+            return False
+        if not self.mouse_move(hwnd, x, y):
+            return False
         inp = (_INPUT * 1)()
         inp[0].type = INPUT_MOUSE
         inp[0].u.mi.mouseData = int(delta) & 0xFFFFFFFF
@@ -761,7 +1141,7 @@ class FakeInput:
         return True
 
     def key_up(self, hwnd: int, key: str | int) -> bool:
-        if not self.is_window(hwnd):
+        if self.mode != "foreground" and not self.is_window(hwnd):
             return False
         vk = vk_from_name(key) if isinstance(key, str) else int(key)
         self.events.append((hwnd, "key_up", vk))
@@ -805,7 +1185,7 @@ class FakeInput:
         return True
 
     def mouse_up(self, hwnd: int, button: str, x: int, y: int) -> bool:
-        if not self.is_window(hwnd):
+        if self.mode != "foreground" and not self.is_window(hwnd):
             return False
         self.events.append((hwnd, "mouse_up", button, int(x), int(y)))
         return True

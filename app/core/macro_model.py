@@ -243,6 +243,181 @@ def format_hotkey(modifiers: int, vk: int) -> str:
     return "+".join(parts)
 
 
+# Virtual keys safe to register globally without a modifier (won't hijack typing or Roblox movement)
+SAFE_BARE_HOTKEY_VKS = frozenset(
+    {
+        *range(0x70, 0x88),  # F1..F24
+        *range(0x60, 0x70),  # Numpad0..9 + Numpad operators
+        0x13,  # Pause
+        0x2C,  # PrintScreen
+        0x2D,  # Insert
+        0x91,  # ScrollLock
+    }
+)
+
+
+def is_safe_global_hotkey(hotkey_str: str) -> tuple[bool, str]:
+    """Check whether `hotkey_str` is safe for Win32 RegisterHotKey without hijacking normal keys.
+
+    Bare keys like W/E/Space/Esc swallow input system-wide and also trigger on injected SendInput.
+    Returns `(is_safe, reason_message)`.
+    """
+    if not hotkey_str or not str(hotkey_str).strip():
+        return True, ""
+    try:
+        mods, vk = parse_hotkey(hotkey_str)
+    except ValueError as exc:
+        return False, str(exc)
+    if mods not in (0, MOD_SHIFT) or vk in SAFE_BARE_HOTKEY_VKS:
+        return True, ""
+    canonical = format_hotkey(mods, vk)
+    if mods == MOD_SHIFT:
+        return (
+            False,
+            f"'{canonical}' uses Shift alone on a normal key; add Ctrl or Alt (or use F1–F24 / Numpad) "
+            f"so capital letters and Shift-movement still work.",
+        )
+    return (
+        False,
+        f"'{canonical}' needs Ctrl or Alt (or use F1–F24, Numpad, Pause, Insert, ScrollLock) "
+        f"so it won't block normal typing or self-trigger during playback.",
+    )
+
+
+_VK_TO_MOD_BIT: dict[int, int] = {
+    0x10: MOD_SHIFT,
+    0xA0: MOD_SHIFT,
+    0xA1: MOD_SHIFT,
+    0x11: MOD_CONTROL,
+    0xA2: MOD_CONTROL,
+    0xA3: MOD_CONTROL,
+    0x12: MOD_ALT,
+    0xA4: MOD_ALT,
+    0xA5: MOD_ALT,
+    0x5B: MOD_WIN,
+    0x5C: MOD_WIN,
+}
+
+
+def find_hotkey_step_collisions(
+    steps: list["MacroStep"],
+    hotkeys: list[str] | set[str],
+    *,
+    relaxed_hotkeys: list[str] | set[str] | None = None,
+) -> list[str]:
+    """Return hotkeys from `hotkeys` / `relaxed_hotkeys` triggered by injected key steps in `steps`.
+
+    Simulates up to 2 passes of inner `loop_start`/`loop_end` blocks so modifiers left held across
+    a loop boundary are detected, and matches single-extra-modifier aliases for `relaxed_hotkeys`.
+    """
+    exact_parsed: dict[tuple[int, int], str] = {}
+    for hk in hotkeys or ():
+        if not hk:
+            continue
+        try:
+            mods, vk = parse_hotkey(hk)
+            exact_parsed[(mods, vk)] = format_hotkey(mods, vk)
+        except ValueError:
+            continue
+    relaxed_parsed: list[tuple[int, int, str]] = []
+    for hk in relaxed_hotkeys or ():
+        if not hk:
+            continue
+        try:
+            mods, vk = parse_hotkey(hk)
+            relaxed_parsed.append((mods, vk, format_hotkey(mods, vk)))
+        except ValueError:
+            continue
+    if not exact_parsed and not relaxed_parsed:
+        return []
+
+    hits: list[str] = []
+    seen_hits: set[str] = set()
+    held_mod_vks: set[int] = set()
+    relaxed_extra_bits = (0, MOD_ALT, MOD_CONTROL, MOD_SHIFT)
+
+    def _current_mods() -> int:
+        m = 0
+        for mv in held_mod_vks:
+            m |= _VK_TO_MOD_BIT.get(mv, 0)
+        return m
+
+    def _record_hit(label: str) -> None:
+        if label not in seen_hits:
+            seen_hits.add(label)
+            hits.append(label)
+
+    def _check(mods: int, vk: int) -> None:
+        label = exact_parsed.get((mods, vk))
+        if label:
+            _record_hit(label)
+        for base_mods, base_vk, rlabel in relaxed_parsed:
+            if vk == base_vk and (mods & base_mods) == base_mods:
+                extra = mods & ~base_mods
+                if extra in relaxed_extra_bits:
+                    _record_hit(rlabel)
+
+    try:
+        jump_map = build_loop_jump_map(steps)
+    except ValueError:
+        jump_map = {}
+
+    loop_rem: dict[int, int] = {}
+    pc = 0
+    max_iters = max(1000, len(steps) * 4)
+    iters = 0
+    while pc < len(steps) and iters < max_iters:
+        iters += 1
+        step = steps[pc]
+        t = step.type
+        p = step.params
+        if t == "loop_start":
+            count = int(p.get("count", 1))
+            if count == 0 and pc in jump_map:
+                pc = jump_map[pc] + 1
+                continue
+            loop_rem[pc] = min(count, 2)
+            pc += 1
+            continue
+        if t == "loop_end":
+            start_pc = jump_map.get(pc)
+            if start_pc is not None and loop_rem.get(start_pc, 1) > 1:
+                loop_rem[start_pc] -= 1
+                pc = start_pc + 1
+            else:
+                if start_pc is not None:
+                    loop_rem.pop(start_pc, None)
+                pc += 1
+            continue
+        if t == "key_down":
+            vk = vk_from_name(p["key"])
+            if vk in _VK_TO_MOD_BIT:
+                held_mod_vks.add(vk)
+            else:
+                _check(_current_mods(), vk)
+        elif t == "key_up":
+            vk = vk_from_name(p["key"])
+            held_mod_vks.discard(vk)
+        elif t == "key_tap":
+            vk = vk_from_name(p["key"])
+            if vk not in _VK_TO_MOD_BIT:
+                _check(_current_mods(), vk)
+        elif t == "key_combo":
+            combo_mods = _current_mods()
+            non_mod_vks: list[int] = []
+            for k in p["keys"]:
+                vk = vk_from_name(k)
+                bit = _VK_TO_MOD_BIT.get(vk, 0)
+                if bit:
+                    combo_mods |= bit
+                else:
+                    non_mod_vks.append(vk)
+            for vk in non_mod_vks:
+                _check(combo_mods, vk)
+        pc += 1
+    return hits
+
+
 def clamp_unit(val: float) -> float:
     """Clamp a relative coordinate into [0.0, 1.0]."""
     f = float(val)

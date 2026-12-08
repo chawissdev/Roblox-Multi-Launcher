@@ -40,6 +40,7 @@ logger = logging.getLogger(__name__)
 WH_KEYBOARD_LL = 13
 WH_MOUSE_LL = 14
 WM_QUIT = 0x0012
+PM_NOREMOVE = 0x0000
 
 WM_KEYDOWN = 0x0100
 WM_KEYUP = 0x0101
@@ -70,7 +71,7 @@ DEFAULT_IGNORED_HOTKEYS: tuple[str, ...] = (
     "F9",
     "F10",
     "F11",
-    "Ctrl+Shift+F12",
+    "Ctrl+Shift+P",
 )
 
 _MOD_VK_MAP = {
@@ -144,21 +145,28 @@ class RawEventConverter:
         record_mouse_move: bool = False,
         move_throttle_ms: int = 40,
         min_wait_ms: int = 15,
+        min_hold_ms: int = 17,
         screen_to_client_fn: Callable[[int, int, int], tuple[int, int, int, int] | None] | None = None,
         is_target_foreground_fn: Callable[[int], bool] | None = None,
+        is_point_on_target_fn: Callable[[int, int, int], bool] | None = None,
         target_hwnd: int | None = None,
     ):
         self.record_mouse_move = bool(record_mouse_move)
         self.move_throttle_ms = max(1, int(move_throttle_ms))
         self.min_wait_ms = max(0, int(min_wait_ms))
+        self.min_hold_ms = max(0, int(min_hold_ms))
         self._screen_to_client_fn = screen_to_client_fn
         self._is_target_foreground_fn = is_target_foreground_fn
+        self._is_point_on_target_fn = is_point_on_target_fn
         self.target_hwnd = target_hwnd
 
         # Build set of (mods, vk) hotkeys to suppress during recording (M6)
         self._ignored_combos: set[tuple[int, int]] = set()
+        self._record_hotkey_parsed: tuple[int, int] | None = None
         if record_hotkey:
-            self._ignored_combos.add(parse_hotkey(record_hotkey))
+            parsed_rec = parse_hotkey(record_hotkey)
+            self._record_hotkey_parsed = parsed_rec
+            self._ignored_combos.add(parsed_rec)
         for hk in ignored_hotkeys or ():
             if isinstance(hk, str) and hk.strip():
                 try:
@@ -167,19 +175,107 @@ class RawEventConverter:
                     pass
 
         self.steps: list[MacroStep] = []
+        self._step_timestamps: list[float] = []
         self._held_mods = 0
+        self._held_mod_vks: set[int] = set()
         self._held_vks: set[int] = set()
+        self._held_buttons: dict[str, tuple[int, int, float, float]] = {}
         self._filtered_vks_down: set[int] = set()
         self._last_event_ts: float | None = None
         self._last_move_ts: float = 0.0
 
+    def _recompute_held_mods(self) -> None:
+        mods = 0
+        for mv in self._held_mod_vks:
+            mods |= _MOD_VK_MAP.get(mv, 0)
+        self._held_mods = mods
+
+    def _unwind_trailing_modifier_downs(self, required_mods: int) -> None:
+        """Remove trailing modifier key_down steps belonging to `required_mods` of an ignored hotkey."""
+        if not required_mods:
+            return
+        while self.steps:
+            last = self.steps[-1]
+            if last.type == "key_down":
+                key_name = last.params.get("key", "")
+                mod_vk = next(
+                    (
+                        vk
+                        for vk in list(self._held_mod_vks)
+                        if (_MOD_VK_MAP.get(vk, 0) & required_mods) and name_from_vk(vk) == key_name
+                    ),
+                    None,
+                )
+                if mod_vk is not None:
+                    self.steps.pop()
+                    if self._step_timestamps:
+                        self._step_timestamps.pop()
+                    self._held_vks.discard(mod_vk)
+                    self._filtered_vks_down.add(mod_vk)
+                    if self.steps and self.steps[-1].type == "wait":
+                        self.steps.pop()
+                        if self._step_timestamps:
+                            self._step_timestamps.pop()
+                    continue
+            break
+        self._last_event_ts = self._step_timestamps[-1] if self._step_timestamps else None
+
+    def finalize(self) -> list[MacroStep]:
+        """Synthesize closing key_up / mouse_up steps for any inputs still held when recording stops."""
+        added: list[MacroStep] = []
+        last_ts = self._last_event_ts or 0.0
+        for vk in sorted(self._held_vks):
+            step = MacroStep("key_up", {"key": name_from_vk(vk)})
+            self.steps.append(step)
+            self._step_timestamps.append(last_ts)
+            added.append(step)
+        self._held_vks.clear()
+        for btn, (cx, cy, rx, ry) in list(self._held_buttons.items()):
+            step = MacroStep("mouse_up", {"button": btn, "x": cx, "y": cy, "rx": rx, "ry": ry})
+            self.steps.append(step)
+            self._step_timestamps.append(last_ts)
+            added.append(step)
+        self._held_buttons.clear()
+        return added
+
+    def _is_immediate_matching_release(self, step: MacroStep) -> bool:
+        if not self.steps:
+            return False
+        prev = self.steps[-1]
+        if step.type == "key_up" and prev.type == "key_down":
+            return prev.params.get("key") == step.params.get("key")
+        if step.type == "mouse_up" and prev.type == "mouse_down":
+            return prev.params.get("button") == step.params.get("button")
+        return False
+
     def _append_step(self, step: MacroStep, ts: float) -> None:
-        if self._last_event_ts is not None:
+        if self._last_event_ts is None:
+            self._last_event_ts = ts
+        else:
             delta_ms = int(round((ts - self._last_event_ts) * 1000.0))
-            if delta_ms >= self.min_wait_ms:
+            if self.min_hold_ms > 0 and self._is_immediate_matching_release(step):
+                # Ensure quick taps (including 15-16ms) last at least ~1 Roblox frame (17ms at 60 FPS),
+                # advancing the virtual anchor so injected padding is deducted from the next wait
+                # instead of stretching total timeline duration.
+                hold_ms = max(delta_ms, self.min_hold_ms)
+                if delta_ms >= self.min_hold_ms:
+                    new_anchor = ts
+                else:
+                    new_anchor = min(
+                        self._last_event_ts + hold_ms / 1000.0,
+                        ts + self.min_hold_ms / 1000.0,
+                    )
+                if hold_ms > 0:
+                    self.steps.append(MacroStep("wait", {"ms": hold_ms, "jitter_ms": 0}))
+                    self._step_timestamps.append(new_anchor)
+                self._last_event_ts = new_anchor
+            elif delta_ms >= self.min_wait_ms and delta_ms > 0:
                 self.steps.append(MacroStep("wait", {"ms": delta_ms, "jitter_ms": 0}))
-        self._last_event_ts = ts
+                self._step_timestamps.append(ts)
+                self._last_event_ts = ts
+            # Otherwise keep self._last_event_ts unchanged so sub-threshold time carries over
         self.steps.append(step)
+        self._step_timestamps.append(self._last_event_ts)
 
     def feed_keyboard(self, msg: int, vk: int, flags: int, ts: float) -> MacroStep | None:
         if flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED):
@@ -195,15 +291,26 @@ class RawEventConverter:
         mod_bit = _MOD_VK_MAP.get(vk, 0)
         if mod_bit:
             if is_down:
-                self._held_mods |= mod_bit
+                self._held_mod_vks.add(vk)
             else:
-                self._held_mods &= ~mod_bit
+                self._held_mod_vks.discard(vk)
+            self._recompute_held_mods()
 
-        # Suppress all registered / launcher / record / emergency hotkeys (M6)
-        if is_down and (self._held_mods, vk) in self._ignored_combos:
+        # Suppress all registered / launcher / record / emergency hotkeys (M6).
+        # Also ignore the record hotkey VK regardless of extra held gameplay modifiers (e.g. Shift+F11).
+        rec_match = (
+            self._record_hotkey_parsed is not None
+            and vk == self._record_hotkey_parsed[1]
+            and (self._held_mods & self._record_hotkey_parsed[0]) == self._record_hotkey_parsed[0]
+        )
+        exact_match = (self._held_mods, vk) in self._ignored_combos
+        if is_down and (exact_match or rec_match):
+            req_mods = self._held_mods if exact_match else self._record_hotkey_parsed[0]
+            if req_mods:
+                self._unwind_trailing_modifier_downs(req_mods)
             self._filtered_vks_down.add(vk)
             return None
-        if is_up and (vk in self._filtered_vks_down or (self._held_mods, vk) in self._ignored_combos):
+        if is_up and (vk in self._filtered_vks_down or exact_match or rec_match):
             self._filtered_vks_down.discard(vk)
             return None
 
@@ -213,12 +320,14 @@ class RawEventConverter:
                 if is_down or vk not in self._held_vks:
                     return None
 
-        # Collapse OS key auto-repeat on held keys (M3)
+        # Collapse OS key auto-repeat on held keys (M3) and ignore orphan key_up from pre-recording holds
         if is_down:
             if vk in self._held_vks:
                 return None
             self._held_vks.add(vk)
         else:
+            if vk not in self._held_vks:
+                return None
             self._held_vks.discard(vk)
 
         key_name = name_from_vk(vk)
@@ -246,42 +355,56 @@ class RawEventConverter:
         if self._screen_to_client_fn is None or not self.target_hwnd:
             return None
 
+        is_up = msg in (WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP)
+        up_btn = {WM_LBUTTONUP: "left", WM_RBUTTONUP: "right", WM_MBUTTONUP: "middle"}.get(msg)
+
+        if is_up:
+            # Ignore orphan button releases that were never pressed inside this recording
+            if up_btn not in self._held_buttons:
+                return None
+        else:
+            # Ignore clicks/moves/scrolls hitting another window overlapping target Roblox
+            if self._is_point_on_target_fn is not None:
+                if not self._is_point_on_target_fn(self.target_hwnd, sx, sy):
+                    return None
+
         mapped = self._screen_to_client_fn(self.target_hwnd, sx, sy)
         if mapped is None:
+            if is_up and up_btn in self._held_buttons:
+                cx, cy, rx, ry = self._held_buttons.pop(up_btn)
+                step = MacroStep("mouse_up", {"button": up_btn, "x": cx, "y": cy, "rx": rx, "ry": ry})
+                self._append_step(step, ts)
+                return step
             return None
         cx, cy, width, height = mapped
-        # Guard minimized / 0x0 windows and ignore clicks outside the target client area
+        # Guard minimized / 0x0 windows and ignore non-release clicks outside the target client area
         if width <= 0 or height <= 0:
             return None
         if cx < 0 or cy < 0 or cx >= width or cy >= height:
-            return None
+            if not is_up:
+                return None
+            # Clamp drag-out release to target client bounds so mouse_down always pairs with mouse_up
+            cx = max(0, min(width - 1, cx))
+            cy = max(0, min(height - 1, cy))
 
-        rx = clamp_unit(cx / max(1, width - 1) if width > 1 else 0.0)
-        ry = clamp_unit(cy / max(1, height - 1) if height > 1 else 0.0)
+        rx = round(clamp_unit(cx / max(1, width - 1) if width > 1 else 0.0), 4)
+        ry = round(clamp_unit(cy / max(1, height - 1) if height > 1 else 0.0), 4)
 
         if msg == WM_MOUSEMOVE:
             self._last_move_ts = ts
-            step = MacroStep("mouse_move", {"x": cx, "y": cy, "rx": round(rx, 4), "ry": round(ry, 4)})
+            step = MacroStep("mouse_move", {"x": cx, "y": cy, "rx": rx, "ry": ry})
         elif msg in (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN):
             btn = {WM_LBUTTONDOWN: "left", WM_RBUTTONDOWN: "right", WM_MBUTTONDOWN: "middle"}[msg]
-            step = MacroStep(
-                "mouse_down",
-                {"button": btn, "x": cx, "y": cy, "rx": round(rx, 4), "ry": round(ry, 4)},
-            )
-        elif msg in (WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP):
-            btn = {WM_LBUTTONUP: "left", WM_RBUTTONUP: "right", WM_MBUTTONUP: "middle"}[msg]
-            step = MacroStep(
-                "mouse_up",
-                {"button": btn, "x": cx, "y": cy, "rx": round(rx, 4), "ry": round(ry, 4)},
-            )
+            self._held_buttons[btn] = (cx, cy, rx, ry)
+            step = MacroStep("mouse_down", {"button": btn, "x": cx, "y": cy, "rx": rx, "ry": ry})
+        elif is_up and up_btn is not None:
+            self._held_buttons.pop(up_btn, None)
+            step = MacroStep("mouse_up", {"button": up_btn, "x": cx, "y": cy, "rx": rx, "ry": ry})
         elif msg == WM_MOUSEWHEEL:
             delta = signed_high_word(mouse_data)
             if delta == 0:
                 return None
-            step = MacroStep(
-                "mouse_wheel",
-                {"delta": delta, "x": cx, "y": cy, "rx": round(rx, 4), "ry": round(ry, 4)},
-            )
+            step = MacroStep("mouse_wheel", {"delta": delta, "x": cx, "y": cy, "rx": rx, "ry": ry})
         else:
             return None
 
@@ -306,6 +429,8 @@ def _setup_hook_winapi():
     u32.CallNextHookEx.restype = LRESULT
     u32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
     u32.GetMessageW.restype = ctypes.c_int
+    u32.PeekMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT, wintypes.UINT]
+    u32.PeekMessageW.restype = wintypes.BOOL
     u32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, WPARAM, LPARAM]
     u32.PostThreadMessageW.restype = wintypes.BOOL
     u32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(_RECT)]
@@ -370,6 +495,17 @@ class InputRecorder:
                 return None
             return (int(pt.x), int(pt.y), width, height)
 
+    def _is_point_on_target(self, hwnd: int, sx: int, sy: int) -> bool:
+        if sys.platform != "win32" or self._u32 is None or not hwnd:
+            return False
+        with per_monitor_dpi_v2(self._u32):
+            hit = self._u32.WindowFromPoint(_POINT(int(sx), int(sy)))
+            if not hit:
+                return False
+            hit_root = self._u32.GetAncestor(hit, GA_ROOT) or hit
+            tgt_root = self._u32.GetAncestor(hwnd, GA_ROOT) or hwnd
+            return int(hit_root) == int(tgt_root)
+
     def _is_target_foreground(self, hwnd: int) -> bool:
         if sys.platform != "win32" or self._u32 is None or not hwnd:
             return False
@@ -406,6 +542,7 @@ class InputRecorder:
             move_throttle_ms=move_throttle_ms,
             screen_to_client_fn=self._map_screen_to_client,
             is_target_foreground_fn=self._is_target_foreground,
+            is_point_on_target_fn=self._is_point_on_target,
             target_hwnd=int(target_hwnd),
         )
         self._running = True
@@ -417,7 +554,10 @@ class InputRecorder:
         )
         self._worker_thread.start()
         self._hook_thread.start()
-        self._ready.wait(timeout=2.0)
+        if not self._ready.wait(timeout=2.0):
+            self._start_error = "Timed out installing Windows low-level input hooks."
+            self.stop()
+            return False
         if self._start_error:
             self.stop()
             return False
@@ -433,7 +573,7 @@ class InputRecorder:
                 if n_code >= 0 and l_param:
                     kb = ctypes.cast(l_param, ctypes.POINTER(_KBDLLHOOKSTRUCT)).contents
                     self._raw_queue.put_nowait(
-                        ("kb", int(w_param), int(kb.vkCode), int(kb.flags), time.monotonic())
+                        ("kb", int(w_param), int(kb.vkCode), int(kb.flags), time.perf_counter())
                     )
                 return u32.CallNextHookEx(None, n_code, w_param, l_param)
 
@@ -448,7 +588,7 @@ class InputRecorder:
                             int(ms.pt.y),
                             int(ms.mouseData),
                             int(ms.flags),
-                            time.monotonic(),
+                            time.perf_counter(),
                         )
                     )
                 return u32.CallNextHookEx(None, n_code, w_param, l_param)
@@ -463,8 +603,10 @@ class InputRecorder:
                     self._start_error = "Failed to install Windows low-level input hooks."
                     self._ready.set()
                     return
-                self._ready.set()
                 msg = wintypes.MSG()
+                # Force creation of this thread's Win32 message queue before signaling ready
+                u32.PeekMessageW(ctypes.byref(msg), None, 0, 0, PM_NOREMOVE)
+                self._ready.set()
                 while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                     pass
             finally:
@@ -517,7 +659,10 @@ class InputRecorder:
             self._worker_thread.join(timeout=2.0)
         self._hook_thread = None
         self._worker_thread = None
-        return list(self._converter.steps) if self._converter else []
+        if self._converter:
+            self._converter.finalize()
+            return list(self._converter.steps)
+        return []
 
 
 def pick_point_once(
@@ -544,11 +689,19 @@ def pick_point_once(
         kb_hook = None
         ms_hook = None
         with per_monitor_dpi_v2(u32):
+            swallowing_esc = {"active": False}
+
             def kb_cb(n_code, w_param, l_param):
-                if n_code >= 0 and w_param in (WM_KEYDOWN, WM_SYSKEYDOWN) and l_param:
+                if n_code >= 0 and l_param:
                     kb = ctypes.cast(l_param, ctypes.POINTER(_KBDLLHOOKSTRUCT)).contents
-                    if int(kb.vkCode) == 0x1B:  # Esc cancels
-                        u32.PostThreadMessageW(tid_box["tid"], WM_QUIT, 0, 0)
+                    if int(kb.vkCode) == 0x1B:  # Esc cancels without opening Roblox menu
+                        if w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                            swallowing_esc["active"] = True
+                            return 1
+                        if w_param in (WM_KEYUP, WM_SYSKEYUP) and swallowing_esc["active"]:
+                            swallowing_esc["active"] = False
+                            u32.PostThreadMessageW(tid_box["tid"], WM_QUIT, 0, 0)
+                            return 1
                 return u32.CallNextHookEx(None, n_code, w_param, l_param)
 
             swallowing_up = {"active": False}
@@ -601,10 +754,11 @@ def pick_point_once(
             try:
                 kb_hook = u32.SetWindowsHookExW(WH_KEYBOARD_LL, kb_proc, None, 0)
                 ms_hook = u32.SetWindowsHookExW(WH_MOUSE_LL, ms_proc, None, 0)
+                msg = wintypes.MSG()
+                u32.PeekMessageW(ctypes.byref(msg), None, 0, 0, PM_NOREMOVE)
                 ready.set()
                 if not kb_hook or not ms_hook:
                     return
-                msg = wintypes.MSG()
                 while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                     pass
             finally:

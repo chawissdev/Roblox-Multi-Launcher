@@ -136,6 +136,9 @@ class WindowsUtils:
         self.cookies_lock_handle = None
         self.cookies_lock_path = ""
         self._maint_lock = threading.Lock()
+        self._multi_lock = threading.Lock()
+        self._multi_keeper_thread: threading.Thread | None = None
+        self._multi_keeper_stop: threading.Event | None = None
         self._tls = threading.local()
         self.is_windows = sys.platform == "win32"
         if self.is_windows:
@@ -167,6 +170,8 @@ class WindowsUtils:
 
         self.kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
         self.kernel32.CreateMutexW.restype = wintypes.HANDLE
+        self.kernel32.ReleaseMutex.argtypes = [wintypes.HANDLE]
+        self.kernel32.ReleaseMutex.restype = wintypes.BOOL
         self.kernel32.CreateFileW.argtypes = [
             wintypes.LPCWSTR,
             wintypes.DWORD,
@@ -238,12 +243,29 @@ class WindowsUtils:
         self.user32.SendInput.restype = wintypes.UINT
         self.user32.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
         self.user32.MapVirtualKeyW.restype = wintypes.UINT
+        if hasattr(self.user32, "MapVirtualKeyExW"):
+            self.user32.MapVirtualKeyExW.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p]
+            self.user32.MapVirtualKeyExW.restype = wintypes.UINT
+        if hasattr(self.user32, "GetKeyboardLayout"):
+            self.user32.GetKeyboardLayout.argtypes = [wintypes.DWORD]
+            self.user32.GetKeyboardLayout.restype = ctypes.c_void_p
+        if hasattr(self.user32, "GetAsyncKeyState"):
+            self.user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+            self.user32.GetAsyncKeyState.restype = ctypes.c_short
         self.user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
         self.user32.RegisterHotKey.restype = wintypes.BOOL
         self.user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
         self.user32.UnregisterHotKey.restype = wintypes.BOOL
         self.user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
         self.user32.GetMessageW.restype = ctypes.c_int
+        self.user32.PeekMessageW.argtypes = [
+            ctypes.POINTER(wintypes.MSG),
+            wintypes.HWND,
+            wintypes.UINT,
+            wintypes.UINT,
+            wintypes.UINT,
+        ]
+        self.user32.PeekMessageW.restype = wintypes.BOOL
         self.user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
         self.user32.PostThreadMessageW.restype = wintypes.BOOL
         self.user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
@@ -426,47 +448,119 @@ class WindowsUtils:
         if not self.is_windows:
             return False, "Multi-Roblox is only supported on Windows."
 
-        cleared_handles = 0
+        with self._multi_lock:
+            if (
+                self.event_mutex_handle
+                and self.mutex_handle
+                and self._multi_keeper_thread
+                and self._multi_keeper_thread.is_alive()
+            ):
+                return True, "Multi-Roblox active (ROBLOX_singletonEvent mutex locked)."
 
-        if not self.event_mutex_handle:
-            h_ev = self.kernel32.CreateMutexW(None, True, "ROBLOX_singletonEvent")
-            err = ctypes.get_last_error()
-            if not h_ev and err == self.ERROR_INVALID_HANDLE:
-                # An already-running Roblox process currently holds ROBLOX_singletonEvent as an Event.
-                cleared_handles = self.close_roblox_singleton_handles()
-                if cleared_handles > 0:
+            # Clean up any partial/stale keeper before creating both owned mutexes on one dedicated thread
+            old_stop = self._multi_keeper_stop
+            old_thread = self._multi_keeper_thread
+            self._multi_keeper_stop = None
+            self._multi_keeper_thread = None
+            if old_stop is not None:
+                old_stop.set()
+            if old_thread is not None and old_thread.is_alive() and old_thread is not threading.current_thread():
+                old_thread.join(timeout=2.0)
+
+            ready = threading.Event()
+            stop_ev = threading.Event()
+            result: dict = {"value": (False, "Timed out initializing Multi-Roblox mutex keeper.")}
+
+            def _keeper():
+                cleared_handles = 0
+                h_ev = None
+                h_mu = None
+                try:
+                    # Own both mutexes (bInitialOwner=True) on a dedicated long-lived thread so
+                    # worker-thread exits can never leave ROBLOX_singletonMutex in WAIT_ABANDONED state.
                     h_ev = self.kernel32.CreateMutexW(None, True, "ROBLOX_singletonEvent")
                     err = ctypes.get_last_error()
-            if h_ev:
-                self.event_mutex_handle = h_ev
-            else:
-                return (
-                    False,
-                    f"Multi-Roblox failed (err={err}): Roblox is already running and holds "
-                    f"ROBLOX_singletonEvent. Close all Roblox clients first, then re-enable Multi-Roblox.",
-                )
+                    if not h_ev and err == self.ERROR_INVALID_HANDLE:
+                        # An already-running Roblox process currently holds ROBLOX_singletonEvent as an Event.
+                        cleared_handles = self.close_roblox_singleton_handles()
+                        if cleared_handles > 0:
+                            h_ev = self.kernel32.CreateMutexW(None, True, "ROBLOX_singletonEvent")
+                            err = ctypes.get_last_error()
+                    if not h_ev:
+                        result["value"] = (
+                            False,
+                            f"Multi-Roblox failed (err={err}): Roblox is already running and holds "
+                            f"ROBLOX_singletonEvent. Close all Roblox clients first, then re-enable Multi-Roblox.",
+                        )
+                        ready.set()
+                        return
 
-        if not self.mutex_handle:
-            h_mu = self.kernel32.CreateMutexW(None, True, "ROBLOX_singletonMutex")
-            if h_mu:
-                self.mutex_handle = h_mu
+                    h_mu = self.kernel32.CreateMutexW(None, True, "ROBLOX_singletonMutex")
+                    self.event_mutex_handle = h_ev
+                    self.mutex_handle = h_mu
+                    if cleared_handles > 0:
+                        result["value"] = (
+                            True,
+                            f"Multi-Roblox active (cleared {cleared_handles} existing Roblox singleton handle(s) & locked mutex).",
+                        )
+                    else:
+                        result["value"] = (True, "Multi-Roblox active (ROBLOX_singletonEvent mutex locked).")
+                    ready.set()
 
-        if cleared_handles > 0:
-            return (
-                True,
-                f"Multi-Roblox active (cleared {cleared_handles} existing Roblox singleton handle(s) & locked mutex).",
-            )
-        return True, "Multi-Roblox active (ROBLOX_singletonEvent mutex locked)."
+                    # Keep owning thread alive at 0% CPU until disable_multi_roblox() signals stop
+                    stop_ev.wait()
+                finally:
+                    release_fn = getattr(self.kernel32, "ReleaseMutex", None)
+                    for h in (h_mu, h_ev):
+                        if h:
+                            if callable(release_fn):
+                                try:
+                                    release_fn(h)
+                                except Exception:
+                                    pass
+                            try:
+                                self.kernel32.CloseHandle(h)
+                            except Exception:
+                                pass
+                    if self.event_mutex_handle == h_ev:
+                        self.event_mutex_handle = None
+                    if self.mutex_handle == h_mu:
+                        self.mutex_handle = None
+                    ready.set()
+
+            keeper = threading.Thread(target=_keeper, daemon=True, name="MultiRobloxMutexKeeper")
+            self._multi_keeper_stop = stop_ev
+            self._multi_keeper_thread = keeper
+            keeper.start()
+            ready.wait(timeout=10.0)
+            ok, msg = result["value"]
+            if not ok:
+                stop_ev.set()
+                keeper.join(timeout=2.0)
+                self._multi_keeper_stop = None
+                self._multi_keeper_thread = None
+            return ok, msg
 
     def disable_multi_roblox(self):
         if not self.is_windows:
             return
-        if self.event_mutex_handle:
-            self.kernel32.CloseHandle(self.event_mutex_handle)
-            self.event_mutex_handle = None
-        if self.mutex_handle:
-            self.kernel32.CloseHandle(self.mutex_handle)
-            self.mutex_handle = None
+        with self._multi_lock:
+            stop_ev = self._multi_keeper_stop
+            keeper = self._multi_keeper_thread
+            self._multi_keeper_stop = None
+            self._multi_keeper_thread = None
+            if stop_ev is not None:
+                stop_ev.set()
+            if keeper is not None and keeper.is_alive() and keeper is not threading.current_thread():
+                keeper.join(timeout=2.0)
+            # Only fallback-close if no live keeper thread still owns the handles (avoids double CloseHandle)
+            if keeper is None or not keeper.is_alive():
+                if self.event_mutex_handle:
+                    self.kernel32.CloseHandle(self.event_mutex_handle)
+                    self.event_mutex_handle = None
+                if self.mutex_handle:
+                    self.kernel32.CloseHandle(self.mutex_handle)
+                    self.mutex_handle = None
 
     def _enum_roblox_windows(self):
         """Return list of (hwnd, pid) for visible Roblox windows without opening unrelated processes."""
@@ -645,6 +739,8 @@ class WindowsUtils:
     def _focus_window(self, hwnd):
         """Reliably bring a window to foreground using AttachThreadInput when needed."""
         fg = self.user32.GetForegroundWindow()
+        if fg and int(fg) == int(hwnd):
+            return
         cur_tid = self.kernel32.GetCurrentThreadId()
         fg_tid = self.user32.GetWindowThreadProcessId(fg, None) if fg else 0
         tgt_tid = self.user32.GetWindowThreadProcessId(hwnd, None)
@@ -676,13 +772,32 @@ class WindowsUtils:
         inputs[1].u.ki.dwFlags = self.KEYEVENTF_KEYUP
         self.user32.SendInput(2, ctypes.byref(inputs), ctypes.sizeof(_INPUT))
 
-    def anti_afk_roblox(self, mode: str = "normal") -> int:
+    def _is_hwnd_focused(self, hwnd) -> bool:
+        if not self.is_windows or not hwnd or not hasattr(self, "user32"):
+            return False
+        fg = int(self.user32.GetForegroundWindow() or 0)
+        if not fg:
+            return False
+        if fg == int(hwnd):
+            return True
+        get_anc = getattr(self.user32, "GetAncestor", None)
+        if callable(get_anc):
+            try:
+                fg_root = int(get_anc(fg, 2) or fg)
+                tgt_root = int(get_anc(hwnd, 2) or hwnd)
+                return fg_root == tgt_root
+            except Exception:
+                return False
+        return False
+
+    def anti_afk_roblox(self, mode: str = "normal", skip_hwnds=None) -> int:
         """
-        Anti-AFK across all Roblox windows (ported from Tab Manager):
+        Anti-AFK across Roblox windows (ported from Tab Manager):
         - mode='fast': 2x Esc per window
         - mode='normal' (10-min timer): 4x Esc per window
-        Briefly restores minimized windows, presses Esc to reset Roblox's idle timer, re-minimizes
-        them, then gives focus back to the window that was active before.
+        Briefly restores minimized windows, verifies foreground focus before sending Esc so
+        other apps never receive stray Esc presses, re-minimizes, and restores previous focus.
+        Optional `skip_hwnds` excludes windows currently driven by a foreground macro.
         Returns the number of windows handled, or -1 if a previous run is still busy.
         """
         if not self.is_windows:
@@ -691,8 +806,10 @@ class WindowsUtils:
             return -1  # Already running
         prev_fg = self.user32.GetForegroundWindow()
         focused_any = False
+        handled = 0
+        skip_set = {int(h) for h in (skip_hwnds or ())}
         try:
-            windows = self._enum_roblox_windows()
+            windows = [(h, p) for h, p in self._enum_roblox_windows() if int(h) not in skip_set]
             if not windows:
                 return 0
 
@@ -702,20 +819,38 @@ class WindowsUtils:
 
             clients = [(hwnd, pid, bool(self.user32.IsIconic(hwnd))) for hwnd, pid in windows]
             for hwnd, _, was_min in clients:
+                if not self.user32.IsWindow(hwnd):
+                    continue
                 if was_min:
                     self.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                    time.sleep(0.05)
+                    for _ in range(3):
+                        if not self.user32.IsIconic(hwnd):
+                            break
+                        time.sleep(0.03)
                 self._focus_window(hwnd)
-                focused_any = True
                 time.sleep(pre_delay)
+                if not self._is_hwnd_focused(hwnd):
+                    # Focus refused (e.g. foreground lock or elevated window) -> never send Esc to wrong app
+                    if was_min and self.user32.IsWindow(hwnd):
+                        self.user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+                    continue
+                focused_any = True
                 # Send an even number of Esc presses (2 or 4) so the Roblox menu opens and
-                # closes cleanly instead of being left open on an odd count.
+                # closes cleanly; stop immediately if focus is lost mid-sequence.
+                sent_any = False
                 for _ in range(esc_count):
+                    if not self._is_hwnd_focused(hwnd):
+                        break
                     self._send_esc_input()
+                    sent_any = True
                     time.sleep(esc_delay)
-                if was_min:
+                if sent_any:
+                    handled += 1
+                if was_min and self.user32.IsWindow(hwnd):
                     self.user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
 
-            return len(clients)
+            return handled
         finally:
             # Hand focus back to whatever the user was doing (if it still exists).
             if focused_any and prev_fg and self.user32.IsWindow(prev_fg):

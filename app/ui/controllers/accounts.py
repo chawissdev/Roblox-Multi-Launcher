@@ -22,7 +22,7 @@ class AccountsMixin:
     # -----------------------------
     def _collect_settings(self) -> dict:
         return {
-            "delay": self.delay_var.get().strip() or "2",
+            "delay": self.delay_var.get().strip() or "5",
             "hide_usernames": bool(self.hide_user_var.get()),
             "auto_min": bool(self.auto_min_var.get()),
             "auto_trim": bool(self.auto_trim_var.get()),
@@ -89,6 +89,7 @@ class AccountsMixin:
             self.auto_trim_10m_var.set(bool(s["auto_afk"]))
         if "anti_afk_10m" not in s and "auto_afk" in s:
             self.anti_afk_10m_var.set(bool(s["auto_afk"]))
+        self._watcher_enabled = bool(self.auto_relaunch_var.get())
 
     def _on_setting_changed(self):
         self._update_header_pills()
