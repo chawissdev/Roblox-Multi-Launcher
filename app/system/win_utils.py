@@ -516,11 +516,11 @@ class WindowsUtils:
                             if callable(release_fn):
                                 try:
                                     release_fn(h)
-                                except Exception:
+                                except Exception:  # not owned any more: closing it below is enough
                                     pass
                             try:
                                 self.kernel32.CloseHandle(h)
-                            except Exception:
+                            except Exception:  # already closed
                                 pass
                     if self.event_mutex_handle == h_ev:
                         self.event_mutex_handle = None
@@ -635,7 +635,7 @@ class WindowsUtils:
             if prev_dpi:
                 try:
                     self.user32.SetThreadDpiAwarenessContext(prev_dpi)
-                except Exception:
+                except Exception:  # restoring the thread DPI context is best effort
                     pass
 
     def minimize_all_roblox(self) -> int:
@@ -660,11 +660,11 @@ class WindowsUtils:
         pids = self._enum_roblox_pids()
         trimmed = 0
         for pid in set(pids):
+            # EmptyWorkingSet needs only these two rights. No fallback to PROCESS_ALL_ACCESS: if the
+            # limited open fails (e.g. an elevated Roblox), full access would fail too or be overkill.
             h_proc = self.kernel32.OpenProcess(
                 self.PROCESS_QUERY_LIMITED_INFORMATION | self.PROCESS_SET_QUOTA, False, pid
             )
-            if not h_proc:
-                h_proc = self.kernel32.OpenProcess(0x1F0FFF, False, pid)
             if h_proc:
                 if self.psapi.EmptyWorkingSet(h_proc):
                     trimmed += 1
@@ -856,7 +856,7 @@ class WindowsUtils:
             if focused_any and prev_fg and self.user32.IsWindow(prev_fg):
                 try:
                     self._focus_window(prev_fg)
-                except Exception:
+                except Exception:  # the user's window may have closed
                     pass
             self._maint_lock.release()
 
@@ -965,6 +965,58 @@ class WindowsUtils:
                 return True
         return False
 
+    # Fast path for _log_matches_account, used by the per-account status scan. A scan cycle checks
+    # every account against every client log; re-running the user-id regex for each pair cost
+    # O(accounts x clients) passes over 256 KB (1.3 s per cycle with 20 clients). Instead, each log
+    # is indexed once per cycle and an account check becomes a set lookup.
+    _UID_KEYWORD_RE = re.compile(r"rbxuid|userid", re.IGNORECASE)
+    _UID_AT_RE = re.compile(r'(?:\brbxuid=(\d+)\b|"?userid"?\s*[:=]\s*["\']?(\d+)\b)', re.IGNORECASE)
+    _LONG_DIGITS_RE = re.compile(r"\d{8,}")
+
+    @classmethod
+    def _extract_log_user_ids(cls, text: str) -> frozenset:
+        """Every user id that `_log_matches_account`'s user-id pattern would match in `text`.
+
+        Each match of that pattern contains "rbxuid" or "userid", so the pattern only needs to be
+        tried where one of those words starts (or one character earlier, for a leading quote).
+        """
+        ids = set()
+        for kw in cls._UID_KEYWORD_RE.finditer(text):
+            for start in (kw.start() - 1, kw.start()):
+                if start < 0:
+                    continue
+                m = cls._UID_AT_RE.match(text, start)
+                if m:
+                    ids.add(m.group(1) or m.group(2))
+        return frozenset(ids)
+
+    def _log_snippet_matches(self, path: str, tracker_id: str = "", user_id: str = "") -> bool:
+        """Same result as `_log_matches_account(_read_log_snippet(path), ...)`, indexed once per scan cycle."""
+        text = self._read_log_snippet(path)
+        if not text:
+            return False
+        cache = getattr(self._tls, "cache", None)
+        index = cache.setdefault("log_index", {}).setdefault(path, {}) if cache is not None else {}
+        if tracker_id:
+            if tracker_id.isascii() and tracker_id.isdigit() and len(tracker_id) >= 8:
+                # An all-digit id can only occur inside a run of digits.
+                runs = index.get("runs")
+                if runs is None:
+                    runs = index["runs"] = tuple(set(self._LONG_DIGITS_RE.findall(text)))
+                if any(tracker_id in run for run in runs):
+                    return True
+            elif tracker_id in text:
+                return True
+        uid = str(user_id or "").strip()
+        if not uid:
+            return False
+        if uid.isascii() and uid.isdigit():
+            ids = index.get("uids")
+            if ids is None:
+                ids = index["uids"] = self._extract_log_user_ids(text)
+            return uid in ids
+        return self._log_matches_account(text, user_id=uid)
+
     def _read_log_snippet(self, path: str, max_bytes: int = 262144) -> str:
         """
         Read up to `max_bytes` from a Roblox log file. For large logs (e.g. a warm-start
@@ -1051,8 +1103,7 @@ class WindowsUtils:
                 log_map = self._enum_crashhandler_log_map()
                 for pid in remaining_pids:
                     for log_path in log_map.get(pid, ()):
-                        txt = self._read_log_snippet(log_path)
-                        if self._log_matches_account(txt, tracker_id=tracker_id, user_id=user_id):
+                        if self._log_snippet_matches(log_path, tracker_id=tracker_id, user_id=user_id):
                             matched.add(pid)
                             break
 
@@ -1174,7 +1225,7 @@ class WindowsUtils:
         if self.is_windows and self.cookies_lock_handle:
             try:
                 self.kernel32.CloseHandle(self.cookies_lock_handle)
-            except Exception:
+            except Exception:  # already closed
                 pass
             self.cookies_lock_handle = None
             self.cookies_lock_path = ""
@@ -1272,6 +1323,6 @@ def apply_dark_titlebar(window) -> bool:
             )
             if res == 0:
                 return True
-    except Exception:
+    except Exception:  # older Windows has no dark title bar: keep the default
         pass
     return False

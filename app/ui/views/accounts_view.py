@@ -1,14 +1,22 @@
 """Compact Minimal & Ultra-Mini Accounts view with inline row actions and context menu."""
 
 import tkinter as tk
-from tkinter import ttk
+from tkinter import font as tkfont, ttk
 
-from app.config import THEME
+from app.config import FONTS, THEME, ui_font
 from app.ui.scrolling import register_wheel_scroll, schedule_clamped_scrollregion
-from app.ui.theme import format_short_target, make_btn
+from app.ui.theme import attach_tooltip, format_short_target, make_btn
+from app.ui.views.accounts_selection import AccountsSelectionMixin
+
+# Each row is about 10 native windows and its first layout costs ~13 ms, so with many accounts
+# laying out every row before the window appears took seconds. Build enough rows to fill a tall
+# window right away, then the rest a few at a time in the background.
+ROWS_FIRST_PASS = 20
+ROWS_PER_PASS = 2  # ~25 ms per pass; 4 rows made the UI stall up to ~100 ms while filling
+ROWS_PASS_DELAY_MS = 1
 
 
-class AccountsView(tk.Frame):
+class AccountsView(AccountsSelectionMixin, tk.Frame):
     """Displays the compact account toolbar and minimal account rows."""
 
     def __init__(self, parent, app):
@@ -20,10 +28,17 @@ class AccountsView(tk.Frame):
         self._built_mini_mode = None
         self._last_canvas_w = 0
         self._row_refs = []
+        self._more_rows_id = None  # pending background row build (after id)
+        self._name_font = tkfont.Font(root=self, family="Segoe UI", size=9, weight="bold")
 
         self._build_ui()
 
     def _build_ui(self):
+        self._build_toolbar()
+        self._build_list_card()
+        self._build_row_menu()
+
+    def _build_toolbar(self):
         # Slim context toolbar (hidden in Ultra-Mini mode)
         self.toolbar = tk.Frame(
             self,
@@ -37,19 +52,39 @@ class AccountsView(tk.Frame):
 
         self.add_btn = make_btn(self.toolbar, "+ Add", self.app._add_account, bg=THEME["blue"], bold=True, padx=9, pady=2)
         self.add_btn.pack(side="left", padx=(0, 4))
-        make_btn(self.toolbar, "+ Map", self.app._bulk_set_map, bg=THEME["teal"], bold=True, padx=9, pady=2).pack(side="left", padx=(0, 4))
-        make_btn(self.toolbar, "✕ All", self.app._close_all_roblox, bg=THEME["red"], bold=True, padx=9, pady=2).pack(side="left", padx=(0, 4))
+        attach_tooltip(self.add_btn, "Sign in via browser to add or refresh a Roblox account")
+
+        map_btn = make_btn(self.toolbar, "+ Map", self.app._bulk_set_map, bg=THEME["teal"], bold=True, padx=9, pady=2)
+        map_btn.pack(side="left", padx=(0, 4))
+        attach_tooltip(map_btn, "Set Map / Place ID / Private Server link for highlighted account(s)")
+
+        close_all_btn = make_btn(self.toolbar, "✕ Close All", self.app._close_all_roblox, bg=THEME["red"], bold=True, padx=9, pady=2)
+        close_all_btn.pack(side="left", padx=(0, 4))
+        attach_tooltip(close_all_btn, "Close all running Roblox client windows (does not delete accounts)")
 
         self.tools_btn = make_btn(self.toolbar, "⋯", self._show_more_menu, padx=7, pady=2)
         self.tools_btn.pack(side="left")
+        attach_tooltip(self.tools_btn, "More account & window actions")
+        self._build_more_menu()
 
+        self.summary_var = tk.StringVar(value="0 accounts")
+        tk.Label(
+            self.toolbar,
+            textvariable=self.summary_var,
+            bg=THEME["card"],
+            fg=THEME["fg_dim"],
+            font=FONTS["sm"],
+        ).pack(side="right")
+
+    def _build_more_menu(self):
+        """The toolbar's "⋯" menu."""
         self.more_menu = tk.Menu(
             self,
             tearoff=0,
             bg=THEME["surface"],
             fg=THEME["fg"],
             activebackground=THEME["blue"],
-            activeforeground="#ffffff",
+            activeforeground=THEME["white"],
         )
         self.more_menu.add_command(label="➕ Add Account (Manual Cookie)...", command=self.app._add_account_manual)
         self.more_menu.add_command(label="✎ Edit Selected", command=self.app._edit_selected)
@@ -59,7 +94,7 @@ class AccountsView(tk.Frame):
         self.more_menu.add_separator()
         self.more_menu.add_command(label="⊡ Tiny 320×240 (F6)", command=self.app._arrange_tiny_windows)
         self.more_menu.add_command(label="⊞ Arrange Grid 800×600 (F7)", command=self.app._arrange_windows)
-        self.more_menu.add_command(label="🗖 Restore All (F10)", command=self.app._restore_all)
+        self.more_menu.add_command(label="□ Restore All (F10)", command=self.app._restore_all)
         self.more_menu.add_separator()
         self.more_menu.add_checkbutton(
             label="Hide Usernames (Streamer Mode)",
@@ -67,15 +102,7 @@ class AccountsView(tk.Frame):
             command=self.app._toggle_hide_usernames,
         )
 
-        self.summary_var = tk.StringVar(value="0 accounts")
-        tk.Label(
-            self.toolbar,
-            textvariable=self.summary_var,
-            bg=THEME["card"],
-            fg=THEME["fg_dim"],
-            font=("Segoe UI", 8),
-        ).pack(side="right")
-
+    def _build_list_card(self):
         # Account List Container (bordered dark card with sticky column header + scrollable rows)
         list_card = tk.Frame(
             self,
@@ -84,14 +111,17 @@ class AccountsView(tk.Frame):
             highlightbackground=THEME["border"],
         )
         list_card.pack(fill="both", expand=True)
+        self._build_column_header(list_card)
+        self._build_rows_area(list_card)
 
+    def _build_column_header(self, list_card):
         # Sticky column header bar (hidden in Ultra-Mini mode)
         self.col_header_wrap = tk.Frame(list_card, bg=THEME["surface"])
         self.col_header_wrap.pack(fill="x")
         self.col_header = tk.Frame(self.col_header_wrap, bg=THEME["surface"], padx=8, pady=4)
         self.col_header.pack(side="left", fill="x", expand=True)
-        # Spacer matching vertical scrollbar width so header columns line up with rows
-        tk.Frame(self.col_header_wrap, bg=THEME["surface"], width=16).pack(side="right", fill="y")
+        # Spacer matching slim vertical scrollbar width so header columns line up with rows
+        tk.Frame(self.col_header_wrap, bg=THEME["surface"], width=9).pack(side="right", fill="y")
         self._configure_columns(self.col_header, mini=False)
 
         hdr_chk = tk.Label(
@@ -99,28 +129,31 @@ class AccountsView(tk.Frame):
             text="✓",
             bg=THEME["surface"],
             fg=THEME["fg_muted"],
-            font=("Segoe UI", 7, "bold"),
+            font=FONTS["xs_bold"],
             cursor="hand2",
             anchor="center",
         )
         hdr_chk.grid(row=0, column=0, sticky="ew")
         hdr_chk.bind("<Button-1>", lambda _e: self.app._toggle_all_checks())
+        attach_tooltip(hdr_chk, "Toggle check on all accounts")
 
         tk.Label(self.col_header, text="", bg=THEME["surface"]).grid(row=0, column=1, sticky="ew")
         tk.Label(
-            self.col_header, text="ACCOUNT", bg=THEME["surface"], fg=THEME["fg_muted"], font=("Segoe UI", 7, "bold"), anchor="w"
+            self.col_header, text="ACCOUNT", bg=THEME["surface"], fg=THEME["fg_muted"], font=FONTS["xs_bold"], anchor="w"
         ).grid(row=0, column=2, sticky="ew", padx=(0, 6))
         tk.Label(
-            self.col_header, text="MAP", bg=THEME["surface"], fg=THEME["fg_muted"], font=("Segoe UI", 7, "bold"), anchor="w"
+            self.col_header, text="MAP", bg=THEME["surface"], fg=THEME["fg_muted"], font=FONTS["xs_bold"], anchor="w"
         ).grid(row=0, column=3, sticky="ew", padx=(0, 6))
         tk.Label(
-            self.col_header, text="STATUS", bg=THEME["surface"], fg=THEME["fg_muted"], font=("Segoe UI", 7, "bold"), anchor="e"
+            self.col_header, text="STATUS", bg=THEME["surface"], fg=THEME["fg_muted"], font=FONTS["xs_bold"], anchor="e"
         ).grid(row=0, column=4, sticky="ew", padx=(0, 6))
         tk.Frame(self.col_header, bg=THEME["surface"], width=32, height=1).grid(row=0, column=5, sticky="e")
 
         self.col_header_sep = tk.Frame(list_card, bg=THEME["border"], height=1)
         self.col_header_sep.pack(fill="x")
 
+    def _build_rows_area(self, list_card):
+        """Scrollable canvas that holds one row per account, plus its keyboard bindings."""
         body_wrap = tk.Frame(list_card, bg=THEME["card"])
         body_wrap.pack(fill="both", expand=True)
 
@@ -129,6 +162,7 @@ class AccountsView(tk.Frame):
             bg=THEME["card"],
             highlightthickness=0,
             borderwidth=0,
+            width=1,
         )
         self.scrollbar = ttk.Scrollbar(
             body_wrap,
@@ -140,14 +174,19 @@ class AccountsView(tk.Frame):
         self._canvas_win = self.canvas.create_window((0, 0), window=self.rows_frame, anchor="nw")
 
         self.canvas.configure(yscrollcommand=self.scrollbar.set)
-        self.canvas.pack(side="left", fill="both", expand=True)
+        # Pack scrollbar first so narrow Ultra-Mini widths never push it off-screen
         self.scrollbar.pack(side="right", fill="y")
+        self.canvas.pack(side="left", fill="both", expand=True)
 
         self.rows_frame.bind("<Configure>", self._on_rows_configure)
         self.canvas.bind("<Configure>", self._on_canvas_configure)
         register_wheel_scroll(self.canvas, self.rows_frame, scrollbar=self.scrollbar)
         self.canvas.bind("<Control-KeyPress>", self._on_ctrl_key)
+        self.canvas.bind("<Up>", lambda _e: self._move_selection(-1))
+        self.canvas.bind("<Down>", lambda _e: self._move_selection(1))
+        self.canvas.bind("<space>", self._on_space_key)
 
+    def _build_row_menu(self):
         # Right-click context menu for account rows
         self.row_menu = tk.Menu(
             self,
@@ -155,7 +194,7 @@ class AccountsView(tk.Frame):
             bg=THEME["surface"],
             fg=THEME["fg"],
             activebackground=THEME["blue"],
-            activeforeground="#ffffff",
+            activeforeground=THEME["white"],
         )
         self.row_menu.add_command(label="▶ Launch Selected", command=self.app._launch_highlighted)
         self.row_menu.add_command(label="✕ Close Selected", command=self.app._close_highlighted)
@@ -187,8 +226,8 @@ class AccountsView(tk.Frame):
             frame.columnconfigure(0, minsize=24, weight=0)
             frame.columnconfigure(1, minsize=16, weight=0)
             frame.columnconfigure(2, minsize=175, weight=5, uniform="acct_flex")
-            frame.columnconfigure(3, minsize=140, weight=4, uniform="acct_flex")
-            frame.columnconfigure(4, minsize=106, weight=0)
+            frame.columnconfigure(3, minsize=136, weight=4, uniform="acct_flex")
+            frame.columnconfigure(4, minsize=114, weight=0)
             frame.columnconfigure(5, minsize=32, weight=0)
 
     def _on_rows_configure(self, _event=None):
@@ -199,16 +238,6 @@ class AccountsView(tk.Frame):
             self._last_canvas_w = event.width
             self.canvas.itemconfigure(self._canvas_win, width=event.width)
         schedule_clamped_scrollregion(self.canvas, self.rows_frame)
-
-    def _on_ctrl_key(self, event):
-        if event.keycode == 67:  # Ctrl+C
-            self.app._copy_selected_rows()
-            return "break"
-        if event.keycode == 65:  # Ctrl+A
-            self.selected_indices = set(range(len(self.app.accounts)))
-            self.refresh()
-            return "break"
-        return None
 
     def _show_more_menu(self):
         x = self.tools_btn.winfo_rootx()
@@ -229,64 +258,19 @@ class AccountsView(tk.Frame):
                 self.col_header_sep.pack(fill="x", before=self.canvas.master)
         self.refresh()
 
-    def get_selected_indices(self) -> list:
-        valid = sorted(i for i in self.selected_indices if 0 <= i < len(self.app.accounts))
-        return valid
+    @staticmethod
+    def _cfg(ref: dict, widget, **opts):
+        """configure() only if these options differ from what was last applied to this widget.
 
-    def _select_row(self, idx: int, event=None):
-        self.canvas.focus_set()
-        ctrl = bool(event and (event.state & 0x4))
-        shift = bool(event and (event.state & 0x1))
-        if shift and self._last_clicked_idx is not None:
-            lo, hi = sorted((self._last_clicked_idx, idx))
-            self.selected_indices = set(range(lo, hi + 1))
-        elif ctrl:
-            if idx in self.selected_indices:
-                self.selected_indices.remove(idx)
-            else:
-                self.selected_indices.add(idx)
-            self._last_clicked_idx = idx
-        else:
-            self.selected_indices = {idx}
-            self._last_clicked_idx = idx
-        self._update_row_highlights()
-
-    def _on_row_right_click(self, idx: int, event):
-        if idx not in self.selected_indices:
-            self.selected_indices = {idx}
-            self._last_clicked_idx = idx
-            self._update_row_highlights()
-        self.row_menu.tk_popup(event.x_root, event.y_root)
-
-    def _toggle_row_check(self, idx: int):
-        if 0 <= idx < len(self.app.accounts):
-            self.app.accounts[idx]["enabled"] = not self.app.accounts[idx].get("enabled", True)
-            self.app._save_accounts()
-            self.refresh()
-
-    def _inline_action(self, idx: int):
-        if not (0 <= idx < len(self.app.accounts)):
-            return
-        acc = self.app.accounts[idx]
-        self.selected_indices = {idx}
-        self._last_clicked_idx = idx
-        is_running = bool(acc.get("_pids")) or acc.get("_status") in ("Running ✓", "Launched ✓")
-        if is_running:
-            self.app._close_highlighted()
-        else:
-            self.app._launch_highlighted()
-
-    def _update_row_highlights(self):
-        for ref in self._row_refs:
-            idx = ref["idx"]
-            selected = idx in self.selected_indices
-            bg = THEME["surface_alt"] if selected else THEME["card"]
-            ref["row"].configure(bg=bg)
-            for w in ref["bg_widgets"]:
-                try:
-                    w.configure(bg=bg)
-                except tk.TclError:
-                    pass
+        Every configure on a shown widget makes Tk redo layout and redraw, so refreshing many
+        unchanged rows (every presence refresh, every launch step) used to cost ~0.7 ms per row.
+        All option writes to row widgets go through here, so the record stays accurate.
+        """
+        key = (str(widget), tuple(sorted(opts)))
+        applied = ref["applied"]
+        if applied.get(key) != opts:
+            widget.configure(**opts)
+            applied[key] = opts
 
     @staticmethod
     def _status_presentation(acc: dict, mini: bool):
@@ -296,7 +280,8 @@ class AccountsView(tk.Frame):
         is_running = bool(acc.get("_pids")) or st in ("Running ✓", "Launched ✓")
 
         if st.startswith("Error"):
-            return THEME["red_fg"], ("Error" if mini else st[:22]), THEME["red_fg"], False
+            short_err = st if len(st) <= 17 else (st[:16].rstrip() + "…")
+            return THEME["red_fg"], ("Error" if mini else short_err), THEME["red_fg"], False
         if st in ("Disconnected", "No Map Set"):
             return THEME["amber_fg"], ("Disc" if mini else st), THEME["amber_fg"], False
         if st in ("Launching...", "Relaunching..."):
@@ -321,7 +306,37 @@ class AccountsView(tk.Frame):
         running_count = sum(
             1 for a in accounts if bool(a.get("_pids")) or a.get("_status") in ("Running ✓", "Launched ✓")
         )
-        self.summary_var.set(f"{checked_count} checked · {running_count} running")
+        sel_count = len(self.get_selected_indices())
+        summary = f"{checked_count} checked · {running_count} running"
+        if sel_count >= 1:
+            summary += f" · {sel_count} selected"
+        self.summary_var.set(summary)
+
+    def _fit_name_text(self, ref: dict, width: int | None = None):
+        full = ref.get("full_name", "")
+        lbl = ref["name_lbl"]
+        try:
+            avail = width if width is not None else lbl.winfo_width()
+            if avail <= 12 or not full:
+                shown = full
+            elif self._name_font.measure(full) <= avail - 4:
+                shown = full
+            else:
+                lo, hi = 1, len(full)
+                best = "…"
+                while lo <= hi:
+                    mid = (lo + hi) // 2
+                    cand = full[:mid].rstrip() + "…"
+                    if self._name_font.measure(cand) <= avail - 4:
+                        best = cand
+                        lo = mid + 1
+                    else:
+                        hi = mid - 1
+                shown = best
+            if lbl.cget("text") != shown:
+                lbl.configure(text=shown)
+        except tk.TclError:
+            pass
 
     def _apply_row_data(self, ref: dict, acc: dict, hide_user: bool):
         """Update an existing row's labels/buttons in-place with zero flicker."""
@@ -330,206 +345,343 @@ class AccountsView(tk.Frame):
         row_bg = THEME["surface_alt"] if selected else THEME["card"]
         dot_color, status_text, status_fg, is_running = self._status_presentation(acc, self._mini_mode)
 
-        ref["row"].configure(bg=row_bg)
+        cfg = self._cfg
+        cfg(ref, ref["row"], bg=row_bg)
         for w in ref["bg_widgets"]:
-            w.configure(bg=row_bg)
+            cfg(ref, w, bg=row_bg)
 
         enabled = bool(acc.get("enabled", True))
-        ref["chk_lbl"].configure(
+        cfg(
+            ref,
+            ref["chk_lbl"],
             text="☑" if enabled else "☐",
             fg=THEME["sky"] if enabled else THEME["fg_muted"],
         )
-        ref["dot_lbl"].configure(fg=dot_color)
+        cfg(ref, ref["dot_lbl"], fg=dot_color)
 
         uname = acc.get("username", "Unknown")
         display_name = f"Account #{idx + 1}" if hide_user else uname
-        ref["name_lbl"].configure(text=display_name)
+        ref["full_name"] = display_name
 
         alias_lbl = ref.get("alias_lbl")
         if alias_lbl is not None:
             alias = (acc.get("alias") or "").strip()
             if alias:
-                alias_lbl.configure(text=alias[:12])
+                short_alias = alias if len(alias) <= 11 else (alias[:10].rstrip() + "…")
+                cfg(ref, alias_lbl, text=short_alias)
                 if not alias_lbl.winfo_manager():
-                    alias_lbl.pack(side="left", padx=(6, 0))
+                    alias_lbl.pack(side="right", padx=(6, 0), before=ref["name_lbl"])
             elif alias_lbl.winfo_manager():
                 alias_lbl.pack_forget()
 
-        ref["act_btn"].configure(
+        self._fit_name_text(ref)
+
+        cfg(
+            ref,
+            ref["act_btn"],
             text="✕" if is_running else "▶",
             bg=THEME["red_dark"] if is_running else THEME["surface"],
-            fg="#ffffff" if is_running else THEME["fg_dim"],
+            fg=THEME["white"] if is_running else THEME["fg_dim"],
             activebackground=THEME["red"] if is_running else THEME["green"],
         )
 
-        ref["st_lbl"].configure(
+        cfg(
+            ref,
+            ref["st_lbl"],
             text=status_text,
             fg=status_fg,
-            font=("Segoe UI", 8, "bold" if is_running else "normal"),
+            font=ui_font(8, "bold" if is_running else "normal"),
         )
 
         map_lbl = ref.get("map_lbl")
         if map_lbl is not None:
             short_map = format_short_target(acc.get("target", ""), acc.get("job_id", ""))
-            map_lbl.configure(
+            cfg(
+                ref,
+                map_lbl,
                 text=short_map,
                 fg=THEME["fg_dim"] if short_map != "(Not Set)" else THEME["fg_muted"],
             )
 
     def refresh(self):
-        """Update rows in-place to eliminate flicker; only rebuild when count or mode changes."""
+        """Update rows in place without flicker.
+
+        Rows are positional (row i always shows accounts[i]), so adding or removing accounts only
+        adds or removes rows at the end; the rest are updated in place. Everything is rebuilt only
+        when switching Minimal <-> Ultra-Mini. On Windows every Tk widget is a native window, so
+        creating, laying out and destroying them is the slow part (about 11 ms per row).
+        """
         accounts = self.app.accounts
         self.selected_indices = {i for i in self.selected_indices if 0 <= i < len(accounts)}
         hide_user = self.app.hide_user_var.get()
         self._update_summary()
 
-        # Fast flicker-free in-place update path
-        if accounts and len(accounts) == len(self._row_refs) and self._built_mini_mode == self._mini_mode:
-            for ref, acc in zip(self._row_refs, accounts):
-                self._apply_row_data(ref, acc, hide_user)
-            return
+        if self._built_mini_mode != self._mini_mode or (accounts and not self._row_refs):
+            # First build, Minimal <-> Ultra-Mini switch, or leaving the empty-list message
+            for child in self.rows_frame.winfo_children():
+                child.destroy()
+            self._row_refs = []
+            self._built_mini_mode = self._mini_mode
 
-        # Full rebuild only when account count changes or switching Minimal <-> Ultra-Mini
-        for child in self.rows_frame.winfo_children():
-            child.destroy()
-        self._row_refs = []
-        self._built_mini_mode = self._mini_mode
+        while len(self._row_refs) > len(accounts):
+            ref = self._row_refs.pop()
+            for w in (ref["sep"], ref["row"]):
+                if w is not None:
+                    w.destroy()
+
+        for ref, acc in zip(self._row_refs, accounts):
+            self._apply_row_data(ref, acc, hide_user)
 
         if not accounts:
-            tk.Label(
-                self.rows_frame,
-                text="No accounts yet. Click '+ Add' to add a Roblox account.",
-                bg=THEME["card"],
-                fg=THEME["fg_muted"],
-                font=("Segoe UI", 9),
-                pady=28,
-            ).pack(fill="x")
-            return
-
-        for idx, acc in enumerate(accounts):
-            row = tk.Frame(self.rows_frame, bg=THEME["card"], padx=8, pady=5)
-            row.pack(fill="x")
-            self._configure_columns(row, mini=self._mini_mode)
-
-            bg_widgets = []
-
-            chk_lbl = tk.Label(
-                row,
-                text="☐",
-                bg=THEME["card"],
-                fg=THEME["fg_muted"],
-                font=("Segoe UI", 10),
-                cursor="hand2",
-                anchor="center",
-            )
-            chk_lbl.grid(row=0, column=0, sticky="ew")
-            chk_lbl.bind("<Button-1>", lambda _e, i=idx: self._toggle_row_check(i))
-            bg_widgets.append(chk_lbl)
-
-            dot_lbl = tk.Label(row, text="●", bg=THEME["card"], fg=THEME["fg_muted"], font=("Segoe UI", 8), anchor="center")
-            dot_lbl.grid(row=0, column=1, sticky="ew")
-            bg_widgets.append(dot_lbl)
-
-            # Fixed-height cell frames with pack_propagate(False) prevent long text or bold/normal
-            # font weight changes from shifting adjacent columns out of alignment.
-            name_box = tk.Frame(row, bg=THEME["card"], width=1, height=22)
-            name_box.pack_propagate(False)
-            name_box.grid(row=0, column=2, sticky="ew", padx=(0, 6))
-            bg_widgets.append(name_box)
-
-            name_lbl = tk.Label(
-                name_box,
-                text="",
-                bg=THEME["card"],
-                fg=THEME["fg"],
-                font=("Segoe UI", 9, "bold"),
-                anchor="w",
-            )
-            name_lbl.pack(side="left")
-            bg_widgets.append(name_lbl)
-
-            alias_lbl = None
-            if not self._mini_mode:
-                alias_lbl = tk.Label(
-                    name_box,
-                    text="",
-                    bg=THEME["surface"],
-                    fg=THEME["fg_dim"],
-                    font=("Segoe UI", 7),
-                    padx=5,
-                    pady=1,
-                )
-
-            map_lbl = None
-            if not self._mini_mode:
-                map_lbl = tk.Label(
-                    row,
-                    text="(Not Set)",
+            if not self.rows_frame.winfo_children():
+                tk.Label(
+                    self.rows_frame,
+                    text="No accounts yet. Click '+ Add' to add a Roblox account.",
                     bg=THEME["card"],
                     fg=THEME["fg_muted"],
-                    font=("Segoe UI", 8),
-                    anchor="w",
-                    width=1,
-                )
-                map_lbl.grid(row=0, column=3, sticky="ew", padx=(0, 6))
-                bg_widgets.append(map_lbl)
+                    font=FONTS["base"],
+                    pady=28,
+                ).pack(fill="x")
+            return
 
-            st_col = 3 if self._mini_mode else 4
-            st_lbl = tk.Label(
-                row,
-                text="Idle",
-                bg=THEME["card"],
-                fg=THEME["fg_muted"],
-                font=("Segoe UI", 8),
-                anchor="e",
-                width=1,
-            )
-            st_lbl.grid(row=0, column=st_col, sticky="ew", padx=(0, 6))
-            bg_widgets.append(st_lbl)
+        # Small growth (one new account) happens at once; a large list is filled in over the next
+        # few hundred ms by _build_more_rows, so the UI stays responsive meanwhile.
+        target = min(len(accounts), max(ROWS_FIRST_PASS, len(self._row_refs) + ROWS_PER_PASS))
+        for idx in range(len(self._row_refs), target):
+            self._build_row(idx, accounts[idx], hide_user)
 
-            act_col = 4 if self._mini_mode else 5
-            act_btn = tk.Button(
-                row,
-                text="▶",
-                command=lambda i=idx: self._inline_action(i),
+        if len(self._row_refs) < len(accounts) and self._more_rows_id is None:
+            self._more_rows_id = self.after(ROWS_PASS_DELAY_MS, self._build_more_rows)
+
+    def _build_row(self, idx: int, acc: dict, hide_user: bool):
+        """Create row `idx` (showing `acc`) with its cells, tooltips and bindings, and keep its ref."""
+        sep = None
+        if idx > 0:  # each row owns the separator above it, so rows can be removed from the end
+            sep = tk.Frame(self.rows_frame, bg=THEME["border"], height=1)
+            sep.pack(fill="x", padx=8)
+        row = tk.Frame(self.rows_frame, bg=THEME["card"], padx=8, pady=5)
+        row.pack(fill="x")
+        self._configure_columns(row, mini=self._mini_mode)
+
+        bg_widgets = []
+
+        chk_lbl = tk.Label(
+            row,
+            text="☐",
+            bg=THEME["card"],
+            fg=THEME["fg_muted"],
+            font=FONTS["md"],
+            cursor="hand2",
+            anchor="center",
+        )
+        chk_lbl.grid(row=0, column=0, sticky="ew")
+        chk_lbl.bind("<Button-1>", lambda _e, i=idx: self._toggle_row_check(i))
+        bg_widgets.append(chk_lbl)
+
+        dot_lbl = tk.Label(row, text="●", bg=THEME["card"], fg=THEME["fg_muted"], font=FONTS["sm"], anchor="center")
+        dot_lbl.grid(row=0, column=1, sticky="ew")
+        bg_widgets.append(dot_lbl)
+
+        name_box, name_lbl, alias_lbl = self._build_name_cell(row, idx, bg_widgets)
+        map_lbl = self._build_map_cell(row, idx, bg_widgets)
+        st_lbl = self._build_status_cell(row, idx, bg_widgets)
+        act_btn = self._build_action_button(row, idx)
+
+        bind_targets = [row, dot_lbl, name_box, name_lbl, st_lbl]
+        if map_lbl is not None:
+            bind_targets.append(map_lbl)
+        if alias_lbl is not None:
+            bind_targets.append(alias_lbl)
+
+        for w in bind_targets:
+            w.bind("<Button-1>", lambda e, i=idx: self._select_row(i, e))
+            w.bind("<Double-1>", lambda _e, i=idx: self._toggle_row_check(i))
+            w.bind("<Button-3>", lambda e, i=idx: self._on_row_right_click(i, e))
+
+        ref = {
+            "idx": idx,
+            "row": row,
+            "sep": sep,
+            "applied": {},
+            "bg_widgets": bg_widgets,
+            "chk_lbl": chk_lbl,
+            "dot_lbl": dot_lbl,
+            "name_lbl": name_lbl,
+            "alias_lbl": alias_lbl,
+            "act_btn": act_btn,
+            "st_lbl": st_lbl,
+            "map_lbl": map_lbl,
+            "full_name": "",
+            "last_name_w": 0,
+        }
+
+        def _on_name_cfg(e, r=ref):
+            if e.width != r["last_name_w"]:
+                r["last_name_w"] = e.width
+                self._fit_name_text(r, width=e.width)
+
+        name_lbl.bind("<Configure>", _on_name_cfg, add="+")
+        self._apply_row_data(ref, acc, hide_user)
+        self._row_refs.append(ref)
+
+    def _build_name_cell(self, row, idx: int, bg_widgets: list):
+        """Username (and alias badge outside Ultra-Mini) with their tooltip."""
+        # Fixed-height cell frames with pack_propagate(False) prevent long text or bold/normal
+        # font weight changes from shifting adjacent columns out of alignment.
+        name_box = tk.Frame(row, bg=THEME["card"], width=1, height=22)
+        name_box.pack_propagate(False)
+        name_box.grid(row=0, column=2, sticky="ew", padx=(0, 6))
+        bg_widgets.append(name_box)
+
+        name_lbl = tk.Label(
+            name_box,
+            text="",
+            bg=THEME["card"],
+            fg=THEME["fg"],
+            font=self._name_font,
+            anchor="w",
+            width=1,
+        )
+        name_lbl.pack(side="left", fill="x", expand=True)
+        bg_widgets.append(name_lbl)
+
+        alias_lbl = None
+        if not self._mini_mode:
+            alias_lbl = tk.Label(
+                name_box,
+                text="",
                 bg=THEME["surface"],
                 fg=THEME["fg_dim"],
-                activebackground=THEME["green"],
-                activeforeground="#ffffff",
-                relief="flat",
-                borderwidth=0,
-                cursor="hand2",
-                font=("Segoe UI", 8, "bold"),
-                width=3,
+                font=FONTS["xs"],
+                padx=5,
                 pady=1,
             )
-            act_btn.grid(row=0, column=act_col, sticky="e")
 
-            bind_targets = [row, dot_lbl, name_box, name_lbl, st_lbl]
-            if map_lbl is not None:
-                bind_targets.append(map_lbl)
-            if alias_lbl is not None:
-                bind_targets.append(alias_lbl)
+        def _name_tip(i=idx):
+            if not (0 <= i < len(self.app.accounts)):
+                return ""
+            a = self.app.accounts[i]
+            u = f"Account #{i + 1}" if self.app.hide_user_var.get() else a.get("username", "Unknown")
+            parts = [u]
+            al = (a.get("alias") or "").strip()
+            if al:
+                parts.append(f"Alias: {al}")
+            pids = a.get("_pids") or []
+            if pids:
+                parts.append(f"PID: {', '.join(str(p) for p in pids)}")
+            return "\n".join(parts)
 
-            for w in bind_targets:
-                w.bind("<Button-1>", lambda e, i=idx: self._select_row(i, e))
-                w.bind("<Double-1>", lambda _e, i=idx: self._toggle_row_check(i))
-                w.bind("<Button-3>", lambda e, i=idx: self._on_row_right_click(i, e))
+        attach_tooltip(name_lbl, _name_tip, delay_ms=700)
+        if alias_lbl is not None:
+            attach_tooltip(alias_lbl, _name_tip, delay_ms=700)
+        return name_box, name_lbl, alias_lbl
 
-            if idx < len(accounts) - 1:
-                tk.Frame(self.rows_frame, bg=THEME["border"], height=1).pack(fill="x", padx=8)
+    def _build_map_cell(self, row, idx: int, bg_widgets: list):
+        """Map column (not shown in Ultra-Mini, which returns None)."""
+        map_lbl = None
+        if not self._mini_mode:
+            map_lbl = tk.Label(
+                row,
+                text="(Not Set)",
+                bg=THEME["card"],
+                fg=THEME["fg_muted"],
+                font=FONTS["sm"],
+                anchor="w",
+                width=1,
+            )
+            map_lbl.grid(row=0, column=3, sticky="ew", padx=(0, 6))
+            bg_widgets.append(map_lbl)
 
-            ref = {
-                "idx": idx,
-                "row": row,
-                "bg_widgets": bg_widgets,
-                "chk_lbl": chk_lbl,
-                "dot_lbl": dot_lbl,
-                "name_lbl": name_lbl,
-                "alias_lbl": alias_lbl,
-                "act_btn": act_btn,
-                "st_lbl": st_lbl,
-                "map_lbl": map_lbl,
-            }
-            self._apply_row_data(ref, acc, hide_user)
-            self._row_refs.append(ref)
+            def _map_tip(i=idx):
+                if not (0 <= i < len(self.app.accounts)):
+                    return ""
+                a = self.app.accounts[i]
+                t = (a.get("target") or "").strip()
+                jid = (a.get("job_id") or "").strip()
+                if not t and not jid:
+                    return "No map set (right-click or use '+ Map' to assign)"
+                lines = [f"Map: {t or '(Not Set)'}"]
+                if jid:
+                    lines.append(f"Job ID: {jid}")
+                return "\n".join(lines)
+
+            attach_tooltip(map_lbl, _map_tip, delay_ms=700)
+        return map_lbl
+
+    def _build_status_cell(self, row, idx: int, bg_widgets: list):
+        st_col = 3 if self._mini_mode else 4
+        st_lbl = tk.Label(
+            row,
+            text="Idle",
+            bg=THEME["card"],
+            fg=THEME["fg_muted"],
+            font=FONTS["sm"],
+            anchor="e",
+            width=1,
+        )
+        st_lbl.grid(row=0, column=st_col, sticky="ew", padx=(0, 6))
+        bg_widgets.append(st_lbl)
+
+        def _st_tip(i=idx):
+            if not (0 <= i < len(self.app.accounts)):
+                return ""
+            a = self.app.accounts[i]
+            st_full = str(a.get("_status") or "Idle")
+            pres = str(a.get("_presence_text") or "").strip()
+            if pres and pres != "—":
+                return f"Client: {st_full}\nPresence: {pres}"
+            return f"Client: {st_full}"
+
+        attach_tooltip(st_lbl, _st_tip, delay_ms=700)
+        return st_lbl
+
+    def _build_action_button(self, row, idx: int):
+        """Inline Launch / Close button."""
+        act_col = 4 if self._mini_mode else 5
+        act_btn = tk.Button(
+            row,
+            text="▶",
+            command=lambda i=idx: self._inline_action(i),
+            bg=THEME["surface"],
+            fg=THEME["fg_dim"],
+            activebackground=THEME["green"],
+            activeforeground=THEME["white"],
+            relief="flat",
+            borderwidth=0,
+            cursor="hand2",
+            font=FONTS["sm_bold"],
+            width=3,
+            pady=1,
+        )
+        act_btn.grid(row=0, column=act_col, sticky="e")
+
+        def _act_tip(i=idx):
+            if not (0 <= i < len(self.app.accounts)):
+                return ""
+            a = self.app.accounts[i]
+            running = bool(a.get("_pids")) or a.get("_status") in ("Running ✓", "Launched ✓")
+            return "Close this Roblox client" if running else "Launch this account"
+
+        attach_tooltip(act_btn, _act_tip, delay_ms=700)
+        return act_btn
+
+
+    def _build_more_rows(self):
+        """One background pass: refresh builds up to ROWS_PER_PASS more rows and re-arms itself
+        until every account has a row. Existing rows are untouched (their values are cached)."""
+        if self._more_rows_id is not None:
+            try:
+                self.after_cancel(self._more_rows_id)
+            except tk.TclError:
+                pass
+        self._more_rows_id = None
+        self.refresh()
+
+    def destroy(self):
+        if self._more_rows_id is not None:
+            try:
+                self.after_cancel(self._more_rows_id)
+            except tk.TclError:
+                pass
+            self._more_rows_id = None
+        super().destroy()

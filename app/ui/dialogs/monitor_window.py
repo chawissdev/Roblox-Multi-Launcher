@@ -1,15 +1,18 @@
 """Compact Pop-out System & Per-Account Resource Monitor (CPU, RAM, CPU Temp)."""
 
+import logging
 import threading
 import time
 import tkinter as tk
 from tkinter import ttk
 
-from app.config import THEME
+from app.config import FONTS, THEME
 from app.system.monitor import SystemMonitor
 from app.system.win_utils import apply_dark_titlebar, scan_session
-from app.ui.theme import attach_tooltip, make_btn
+from app.ui.theme import attach_tooltip, make_btn, set_btn_colors
 from app.ui.visibility import is_hidden
+
+logger = logging.getLogger(__name__)
 
 
 class MonitorWindow(tk.Toplevel):
@@ -52,7 +55,7 @@ class MonitorWindow(tk.Toplevel):
                 px = max(20, app.winfo_rootx() + 40)
                 py = app.winfo_rooty() + 40
             self.geometry(f"410x300+{px}+{py}")
-        except Exception:
+        except Exception:  # keep the default position
             pass
 
         self.cpu_val_var = tk.StringVar(value="—")
@@ -73,6 +76,11 @@ class MonitorWindow(tk.Toplevel):
         self.after(250, self._poll_once)
 
     def _build_ui(self):
+        self._build_metric_cards()
+        self._build_controls_bar()
+        self._build_process_table()
+
+    def _build_metric_cards(self):
         # 1) Top Summary Cards (CPU %, RAM, CPU Temp)
         cards = tk.Frame(self, bg=THEME["bg"], padx=8, pady=8)
         cards.pack(fill="x")
@@ -89,13 +97,13 @@ class MonitorWindow(tk.Toplevel):
                 pady=6,
             )
             box.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 4, 0))
-            tk.Label(box, text=title, bg=THEME["card"], fg=THEME["fg_muted"], font=("Segoe UI", 7, "bold")).pack(anchor="w")
-            val_lbl = tk.Label(box, textvariable=val_var, bg=THEME["card"], fg=THEME["fg"], font=("Segoe UI", 13, "bold"))
+            tk.Label(box, text=title, bg=THEME["card"], fg=THEME["fg_muted"], font=FONTS["xs_bold"]).pack(anchor="w")
+            val_lbl = tk.Label(box, textvariable=val_var, bg=THEME["card"], fg=THEME["fg"], font=FONTS["title"])
             val_lbl.pack(anchor="w", pady=(1, 0))
             if sub_var is not None:
-                sub_lbl = tk.Label(box, textvariable=sub_var, bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 7))
+                sub_lbl = tk.Label(box, textvariable=sub_var, bg=THEME["card"], fg=THEME["fg_dim"], font=FONTS["xs"])
             else:
-                sub_lbl = tk.Label(box, text=sub_text, bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 7))
+                sub_lbl = tk.Label(box, text=sub_text, bg=THEME["card"], fg=THEME["fg_dim"], font=FONTS["xs"])
             sub_lbl.pack(anchor="w")
             return box, val_lbl, sub_lbl
 
@@ -112,6 +120,7 @@ class MonitorWindow(tk.Toplevel):
             lambda: f"Source: {self.monitor._last_temp_source or 'Probing...'}\nClick to re-check CPU temperature sensor",
         )
 
+    def _build_controls_bar(self):
         # 2) Middle Bar (Roblox Totals + Controls)
         bar = tk.Frame(self, bg=THEME["bg"], padx=8)
         bar.pack(fill="x", pady=(0, 5))
@@ -121,13 +130,17 @@ class MonitorWindow(tk.Toplevel):
             textvariable=self.rbx_total_var,
             bg=THEME["bg"],
             fg=THEME["fg_dim"],
-            font=("Segoe UI", 8, "bold"),
+            font=FONTS["sm_bold"],
         ).pack(side="left")
 
         self.pin_btn = make_btn(bar, "📌 Pin", self._toggle_pin, padx=7, pady=1, font_size=8)
         self.pin_btn.pack(side="right", padx=(4, 0))
-        make_btn(bar, "🧹 Trim", self._trim_and_refresh, bg=THEME["purple"], padx=7, pady=1, font_size=8).pack(side="right")
+        attach_tooltip(self.pin_btn, "Keep Resource Monitor always on top")
+        trim_btn = make_btn(bar, "Trim", self._trim_and_refresh, bg=THEME["purple"], padx=7, pady=1, font_size=8)
+        trim_btn.pack(side="right")
+        attach_tooltip(trim_btn, "Trim RAM working set of all running Roblox processes")
 
+    def _build_process_table(self):
         # 3) Per-Account Table
         tbl_wrap = tk.Frame(
             self,
@@ -139,27 +152,43 @@ class MonitorWindow(tk.Toplevel):
 
         cols = ("account", "pid", "cpu", "ram")
         self.tree = ttk.Treeview(tbl_wrap, columns=cols, show="headings", selectmode="browse", style="Minimal.Treeview")
-        self.tree.heading("account", text="Account")
-        self.tree.heading("pid", text="PID")
-        self.tree.heading("cpu", text="CPU %")
-        self.tree.heading("ram", text="RAM")
+        self.tree.heading("account", text="Account", anchor="w")
+        self.tree.heading("pid", text="PID", anchor="center")
+        self.tree.heading("cpu", text="CPU %", anchor="e")
+        self.tree.heading("ram", text="RAM", anchor="e")
 
-        self.tree.column("account", width=155, anchor="w")
-        self.tree.column("pid", width=65, anchor="center")
-        self.tree.column("cpu", width=70, anchor="e")
-        self.tree.column("ram", width=80, anchor="e")
+        self.tree.column("account", width=155, minwidth=90, anchor="w")
+        self.tree.column("pid", width=65, minwidth=48, stretch=False, anchor="center")
+        self.tree.column("cpu", width=70, minwidth=50, stretch=False, anchor="e")
+        self.tree.column("ram", width=80, minwidth=56, stretch=False, anchor="e")
 
         scroll = ttk.Scrollbar(tbl_wrap, orient="vertical", command=self.tree.yview, style="Minimal.Vertical.TScrollbar")
         self.tree.configure(yscrollcommand=scroll.set)
-        self.tree.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
+        self.tree.pack(side="left", fill="both", expand=True)
+
+        self._empty_lbl = tk.Label(
+            self.tree,
+            text="No running Roblox processes detected",
+            bg=THEME["card"],
+            fg=THEME["fg_muted"],
+            font=FONTS["sm"],
+        )
+        self.update_empty_hint()
+
+    def update_empty_hint(self):
+        if self.tree.get_children():
+            self._empty_lbl.place_forget()
+        else:
+            self._empty_lbl.place(relx=0.5, rely=0.58, anchor="center")
 
     def _toggle_pin(self):
         self._pinned = not self._pinned
         self.attributes("-topmost", self._pinned)
-        self.pin_btn.configure(
-            bg=THEME["blue"] if self._pinned else THEME["surface"],
-            fg="#ffffff" if self._pinned else THEME["fg_dim"],
+        set_btn_colors(
+            self.pin_btn,
+            THEME["blue"] if self._pinned else THEME["surface"],
+            THEME["white"] if self._pinned else THEME["fg_dim"],
         )
 
     def _trim_and_refresh(self):
@@ -205,7 +234,7 @@ class MonitorWindow(tk.Toplevel):
         if self._timer_id:
             try:
                 self.after_cancel(self._timer_id)
-            except Exception:
+            except Exception:  # timer already fired, or Tk is gone
                 pass
             self._timer_id = None
 
@@ -222,12 +251,14 @@ class MonitorWindow(tk.Toplevel):
             self._cancel_timer()
 
     def _on_map(self, event):
-        """Window shown again: resume polling immediately instead of waiting a full tick."""
-        if event.widget is self and self._paused and not self._closed:
-            self._paused = False
-            self.monitor.reset_deltas()
-            self.monitor.get_system_cpu_percent()  # re-prime CPU baseline after the pause
-            self._schedule_next()
+        """Window shown again: re-enforce dark titlebar and resume polling immediately."""
+        if event.widget is self and not self._closed:
+            apply_dark_titlebar(self)
+            if self._paused:
+                self._paused = False
+                self.monitor.reset_deltas()
+                self.monitor.get_system_cpu_percent()  # re-prime CPU baseline after the pause
+                self._schedule_next()
 
     def _poll_once(self):
         if self._closed:
@@ -358,6 +389,8 @@ class MonitorWindow(tk.Toplevel):
                     for extra in existing[len(rows):]:
                         self.tree.delete(extra)
 
+                    self.update_empty_hint()
+
                     self._schedule_next()
 
                 if not self._closed:
@@ -374,10 +407,10 @@ class MonitorWindow(tk.Toplevel):
         self._cancel_timer()
         try:
             self.destroy()
-        except Exception:
+        except Exception:  # already destroyed
             pass
         if self._on_close_cb:
             try:
                 self._on_close_cb()
             except Exception:
-                pass
+                logger.warning("Resource Monitor close callback failed", exc_info=True)

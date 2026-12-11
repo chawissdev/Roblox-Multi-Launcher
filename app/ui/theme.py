@@ -5,7 +5,8 @@ import tkinter as tk
 from tkinter import ttk
 import urllib.parse
 
-from app.config import THEME
+from app.config import FONTS, THEME, ui_font
+from app.system.win_utils import apply_dark_titlebar
 from app.ui.clipboard import (
     _attach_entry_context_menu,
     _attach_universal_clipboard_shortcuts,
@@ -13,31 +14,64 @@ from app.ui.clipboard import (
 )
 
 
+def _shade_hex(color: str, delta: int) -> str | None:
+    """Shift a #RRGGBB hex color lighter (+delta) or darker (-delta); returns None for non-hex."""
+    if not isinstance(color, str) or len(color) != 7 or not color.startswith("#"):
+        return None
+    try:
+        r = max(0, min(255, int(color[1:3], 16) + delta))
+        g = max(0, min(255, int(color[3:5], 16) + delta))
+        b = max(0, min(255, int(color[5:7], 16) + delta))
+        return f"#{r:02x}{g:02x}{b:02x}"
+    except ValueError:
+        return None
+
+
 def setup_minimal_styles(root: tk.Tk):
     """Configure crisp, minimal dark-mode ttk styles."""
     install_global_entry_shortcuts(root)
     style = ttk.Style(root)
     style.theme_use("clam")
+    _style_treeview(style)
+    _style_combobox(style)
+    _style_scrollbar(style)
 
-    # Dark minimal Treeview (used in Server Browser)
+    root.option_add("*TCombobox*Listbox.background", THEME["surface"])
+    root.option_add("*TCombobox*Listbox.foreground", THEME["fg"])
+    root.option_add("*TCombobox*Listbox.selectBackground", THEME["blue"])
+    root.option_add("*TCombobox*Listbox.selectForeground", THEME["white"])
+
+
+def _style_treeview(style: ttk.Style):
+    # Dark minimal Treeview (borderless clam layout so no bright white outline appears)
+    try:
+        style.layout("Minimal.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+    except tk.TclError:
+        pass
     style.configure(
         "Minimal.Treeview",
         background=THEME["card"],
         foreground=THEME["fg"],
         fieldbackground=THEME["card"],
+        bordercolor=THEME["card"],
+        lightcolor=THEME["card"],
+        darkcolor=THEME["card"],
         rowheight=26,
         borderwidth=0,
         relief="flat",
-        font=("Segoe UI", 9),
+        font=FONTS["base"],
     )
     style.configure(
         "Minimal.Treeview.Heading",
         background=THEME["surface"],
         foreground=THEME["fg_dim"],
+        bordercolor=THEME["surface"],
+        lightcolor=THEME["surface"],
+        darkcolor=THEME["surface"],
         relief="flat",
         borderwidth=0,
         padding=(6, 4),
-        font=("Segoe UI", 8, "bold"),
+        font=FONTS["sm_bold"],
     )
     style.map(
         "Minimal.Treeview.Heading",
@@ -47,9 +81,11 @@ def setup_minimal_styles(root: tk.Tk):
     style.map(
         "Minimal.Treeview",
         background=[("selected", THEME["blue"])],
-        foreground=[("selected", "#ffffff")],
+        foreground=[("selected", THEME["white"])],
     )
 
+
+def _style_combobox(style: ttk.Style):
     # Dark minimal Combobox
     style.configure(
         "Minimal.TCombobox",
@@ -61,31 +97,56 @@ def setup_minimal_styles(root: tk.Tk):
         lightcolor=THEME["border"],
         darkcolor=THEME["border"],
         selectbackground=THEME["blue"],
-        selectforeground="#ffffff",
+        selectforeground=THEME["white"],
         padding=3,
     )
     style.map(
         "Minimal.TCombobox",
-        fieldbackground=[("readonly", THEME["surface"])],
-        foreground=[("readonly", THEME["fg"])],
+        fieldbackground=[("disabled", THEME["card"]), ("readonly", THEME["surface"])],
+        foreground=[("disabled", THEME["fg_muted"]), ("readonly", THEME["fg"])],
+        background=[("disabled", THEME["card"]), ("active", THEME["surface_alt"])],
+        arrowcolor=[("disabled", THEME["border"]), ("active", THEME["fg"])],
     )
 
-    # Slim Dark Scrollbar
+
+def _style_scrollbar(style: ttk.Style):
+    # Slim Flat Dark Scrollbar (no harsh white clam borders or clunky arrow boxes)
+    try:
+        style.layout(
+            "Minimal.Vertical.TScrollbar",
+            [
+                (
+                    "Vertical.Scrollbar.trough",
+                    {
+                        "sticky": "ns",
+                        "children": [
+                            ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"}),
+                        ],
+                    },
+                )
+            ],
+        )
+    except tk.TclError:
+        pass
     style.configure(
         "Minimal.Vertical.TScrollbar",
         background=THEME["surface_alt"],
         troughcolor=THEME["card"],
         bordercolor=THEME["card"],
+        lightcolor=THEME["surface_alt"],
+        darkcolor=THEME["surface_alt"],
         arrowcolor=THEME["fg_dim"],
+        gripcount=0,
         relief="flat",
-        width=10,
+        borderwidth=0,
+        width=9,
     )
-    style.map("Minimal.Vertical.TScrollbar", background=[("active", THEME["fg_muted"])])
-
-    root.option_add("*TCombobox*Listbox.background", THEME["surface"])
-    root.option_add("*TCombobox*Listbox.foreground", THEME["fg"])
-    root.option_add("*TCombobox*Listbox.selectBackground", THEME["blue"])
-    root.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
+    style.map(
+        "Minimal.Vertical.TScrollbar",
+        background=[("active", THEME["fg_muted"]), ("pressed", THEME["fg_dim"])],
+        lightcolor=[("active", THEME["fg_muted"]), ("pressed", THEME["fg_dim"])],
+        darkcolor=[("active", THEME["fg_muted"]), ("pressed", THEME["fg_dim"])],
+    )
 
 
 def make_btn(
@@ -93,7 +154,7 @@ def make_btn(
     text: str,
     cmd,
     bg: str = None,
-    fg: str = "#ffffff",
+    fg: str = THEME["white"],
     bold: bool = False,
     padx: int = 9,
     pady: int = 3,
@@ -101,18 +162,19 @@ def make_btn(
     font_size: int = 9,
 ) -> tk.Button:
     bg_color = bg or THEME["surface"]
-    font = ("Segoe UI", font_size, "bold") if bold else ("Segoe UI", font_size)
+    active_bg = _shade_hex(bg_color, 24) or THEME["surface_alt"]
+    font = ui_font(font_size, "bold") if bold else ui_font(font_size)
     kwargs = {}
     if width is not None:
         kwargs["width"] = width
-    return tk.Button(
+    btn = tk.Button(
         parent,
         text=text,
         command=cmd,
         bg=bg_color,
         fg=fg,
-        activebackground=THEME["surface_alt"],
-        activeforeground="#ffffff",
+        activebackground=active_bg,
+        activeforeground=fg if fg != THEME["fg_muted"] else THEME["white"],
         disabledforeground=THEME["fg_muted"],
         relief="flat",
         borderwidth=0,
@@ -122,6 +184,159 @@ def make_btn(
         pady=pady,
         **kwargs,
     )
+
+    hover_state = {"restore": None, "shown": None}
+
+    def on_enter(_event):
+        try:
+            if str(btn.cget("state")) == "disabled":
+                return
+            cur = str(btn.cget("bg"))
+            if hover_state["shown"] and cur.lower() == hover_state["shown"].lower():
+                return
+            hov = _shade_hex(cur, 16)
+            act = _shade_hex(cur, 28)
+            if hov:
+                hover_state["restore"] = cur
+                hover_state["shown"] = hov
+                btn.configure(bg=hov, activebackground=act or hov)
+        except tk.TclError:
+            pass
+
+    def on_leave(_event):
+        try:
+            if hover_state["shown"] and hover_state["restore"]:
+                cur = str(btn.cget("bg"))
+                # Only revert if external state code didn't change the button's bg while hovered
+                if cur.lower() == hover_state["shown"].lower():
+                    rest = hover_state["restore"]
+                    btn.configure(bg=rest, activebackground=_shade_hex(rest, 24) or THEME["surface_alt"])
+        except tk.TclError:
+            pass
+        finally:
+            hover_state["restore"] = None
+            hover_state["shown"] = None
+
+    btn._hover_state = hover_state
+    btn.bind("<Enter>", on_enter, add="+")
+    btn.bind("<Leave>", on_leave, add="+")
+    return btn
+
+
+def set_btn_colors(btn: tk.Button, bg: str, fg: str | None = None, **extra) -> None:
+    """Update a make_btn button's colors along with matching active hues so presses never flash stale colors."""
+    active_bg = _shade_hex(bg, 24) or THEME["surface_alt"]
+    cfg = {"bg": bg, "activebackground": active_bg}
+    if fg is not None:
+        cfg["fg"] = fg
+        cfg["activeforeground"] = fg if fg != THEME["fg_muted"] else THEME["white"]
+    cfg.update(extra)
+    hover_state = getattr(btn, "_hover_state", None)
+    if isinstance(hover_state, dict):
+        hover_state["restore"] = None
+        hover_state["shown"] = None
+    btn.configure(**cfg)
+
+
+def set_busy(btn: tk.Button, busy: bool, busy_text: str = "Loading…") -> None:
+    """Show a disabled 'working' label on a button while background work runs, then restore it.
+
+    Safe to call repeatedly and after the button is destroyed. The original text, fill and
+    disabled-text color are remembered on the first busy=True call and restored on busy=False.
+
+    Two looks, both readable (the default muted disabled text is near-invisible on blue):
+    - working (busy_text differs from the label, e.g. "Fetching…"): darker fill + light label;
+    - merely unavailable (label unchanged, e.g. Save while Verify runs): neutral grey button.
+    A fill changed by other code while busy is kept rather than overwritten on restore.
+    """
+    try:
+        if busy:
+            if not isinstance(getattr(btn, "_busy_state", None), dict):
+                bg = str(btn.cget("bg"))
+                text = btn.cget("text")
+                if busy_text != text:
+                    busy_bg, busy_fg = _shade_hex(bg, -28) or bg, THEME["slate_light"]
+                else:
+                    busy_bg, busy_fg = THEME["surface_alt"], THEME["fg_dim"]
+                btn._busy_state = {
+                    "text": text,
+                    "disabledforeground": str(btn.cget("disabledforeground")),
+                    "bg": bg,
+                    "busy_bg": busy_bg,
+                }
+                btn.configure(bg=busy_bg, disabledforeground=busy_fg)
+            btn.configure(state="disabled", text=busy_text)
+        else:
+            st = getattr(btn, "_busy_state", None)
+            if isinstance(st, dict):
+                del btn._busy_state
+                cfg = {"text": st["text"], "disabledforeground": st["disabledforeground"]}
+                if str(btn.cget("bg")).lower() == st["busy_bg"].lower():
+                    cfg["bg"] = st["bg"]
+                btn.configure(**cfg)
+            btn.configure(state="normal")
+    except tk.TclError:
+        pass
+
+
+_NUMBER_RE = {False: re.compile(r"[0-9]*"), True: re.compile(r"[0-9]*\.?[0-9]*")}
+
+
+def is_valid_number_text(text: str, max_len: int = 4, allow_decimal: bool = False) -> bool:
+    """True if `text` is an acceptable in-progress value for a small numeric field.
+
+    Empty is allowed (the user is clearing the field); only ASCII digits count, because
+    str.isdigit() also accepts Thai digits like '๕' that the settings parsers do not expect.
+    """
+    if text == "":
+        return True
+    return len(text) <= max_len and _NUMBER_RE[allow_decimal].fullmatch(text) is not None
+
+
+def restrict_number_entry(entry: tk.Entry, max_len: int = 4, allow_decimal: bool = False) -> None:
+    """Reject keystrokes that would make `entry` anything but a short number (validated as you type).
+
+    Values set through the entry's textvariable are not validated, so saved settings still load.
+    """
+    vcmd = (entry.register(lambda proposed: is_valid_number_text(proposed, max_len, allow_decimal)), "%P")
+    entry.configure(validate="key", validatecommand=vcmd)
+
+
+def fit_dialog_height(dlg: tk.Toplevel) -> None:
+    """Keep a width-resizable dialog's height equal to its content after the content changes.
+
+    Before the user widens the dialog, Tk's natural sizing is restored (geometry ""), so the
+    dialog shrinks/grows with its content as before. Once widened, the user's width is kept and
+    only the height is refitted. The minimum size is always the content's natural size.
+    """
+    try:
+        dlg.update_idletasks()
+        req_w, req_h = dlg.winfo_reqwidth(), dlg.winfo_reqheight()
+        dlg.minsize(req_w, req_h)
+        if not dlg.winfo_ismapped():
+            return
+        cur_w = dlg.winfo_width()
+        if cur_w > req_w + 1:
+            dlg.geometry(f"{cur_w}x{req_h}")
+        else:
+            dlg.geometry("")
+    except tk.TclError:
+        pass
+
+
+def elide_text(font, text: str, avail_px: int) -> str:
+    """Shorten `text` with a trailing '…' so it fits `avail_px` pixels in `font` (tkinter.font.Font)."""
+    if avail_px <= 12 or not text or font.measure(text) <= avail_px:
+        return text
+    lo, hi, best = 1, len(text), "…"
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        cand = text[:mid].rstrip() + "…"
+        if font.measure(cand) <= avail_px:
+            best, lo = cand, mid + 1
+        else:
+            hi = mid - 1
+    return best
 
 
 def make_section(parent, title: str):
@@ -141,7 +356,7 @@ def make_section(parent, title: str):
             text=title,
             bg=THEME["card"],
             fg=THEME["fg_dim"],
-            font=("Segoe UI", 8, "bold"),
+            font=FONTS["sm_bold"],
         ).pack(anchor="w", pady=(0, 5))
     return outer
 
@@ -154,12 +369,15 @@ def make_entry(parent, var: tk.StringVar, width: int = 16, justify: str = "left"
         justify=justify,
         bg=THEME["surface"],
         fg=THEME["fg"],
+        disabledbackground=THEME["card"],
+        disabledforeground=THEME["fg_muted"],
+        readonlybackground=THEME["card"],
         insertbackground=THEME["fg"],
         relief="flat",
         highlightthickness=1,
         highlightbackground=THEME["border"],
         highlightcolor=THEME["blue"],
-        font=("Segoe UI", 9),
+        font=FONTS["base"],
     )
     _attach_entry_context_menu(ent, read_only=False)
     return ent
@@ -177,7 +395,7 @@ def make_check(parent, text: str, var: tk.BooleanVar, cmd=None, bg: str = None, 
         activebackground=bg_color,
         activeforeground=THEME["fg"],
         selectcolor=THEME["surface"],
-        font=("Segoe UI", font_size),
+        font=ui_font(font_size),
         cursor="hand2",
         highlightthickness=0,
     )
@@ -204,7 +422,7 @@ def make_text_readonly_copyable(text_widget: tk.Text, on_copy=None, on_clear=Non
         bg=THEME["surface"],
         fg=THEME["fg"],
         activebackground=THEME["blue"],
-        activeforeground="#ffffff",
+        activeforeground=THEME["white"],
     )
 
     def copy_sel():
@@ -270,26 +488,54 @@ def format_short_target(target: str, job_id: str = "") -> str:
     return label
 
 
-def attach_tooltip(widget, text_or_fn):
-    """Attach a lightweight dark hover tooltip to any Tkinter widget."""
+def center_dark_dialog(dlg: tk.Toplevel, parent) -> None:
+    """Center a modal Toplevel over `parent` (clamped on screen) and enforce Windows dark titlebar."""
+    dlg.update_idletasks()
+    dw = dlg.winfo_reqwidth()
+    dh = dlg.winfo_reqheight()
+    try:
+        sw = dlg.winfo_screenwidth()
+        sh = dlg.winfo_screenheight()
+        if parent is not None and parent.winfo_viewable() and parent.winfo_width() > 1:
+            px = parent.winfo_rootx() + (parent.winfo_width() - dw) // 2
+            py = parent.winfo_rooty() + (parent.winfo_height() - dh) // 2
+        else:
+            px = (sw - dw) // 2
+            py = (sh - dh) // 2
+        px = max(8, min(px, max(8, sw - dw - 8)))
+        py = max(8, min(py, max(8, sh - dh - 40)))
+        dlg.geometry(f"+{px}+{py}")
+    except tk.TclError:
+        pass
+    apply_dark_titlebar(dlg)
+    dlg.bind("<Map>", lambda _e: apply_dark_titlebar(dlg), add="+")
+
+
+def attach_tooltip(widget, text_or_fn, delay_ms: int = 350):
+    """Attach a lightweight dark hover tooltip clamped to screen bounds."""
     state = {"win": None, "after_id": None}
 
     def hide(_event=None):
         if state["after_id"]:
             try:
                 widget.after_cancel(state["after_id"])
-            except Exception:
+            except Exception:  # timer already fired, or Tk is gone
                 pass
             state["after_id"] = None
         if state["win"]:
             try:
                 state["win"].destroy()
-            except Exception:
+            except Exception:  # tooltip already destroyed
                 pass
             state["win"] = None
 
     def show():
         hide()
+        try:
+            if not widget.winfo_exists():
+                return
+        except tk.TclError:
+            return
         txt = text_or_fn() if callable(text_or_fn) else str(text_or_fn)
         if not txt:
             return
@@ -303,22 +549,34 @@ def attach_tooltip(widget, text_or_fn):
                 text=txt,
                 bg=THEME["status_bg"],
                 fg=THEME["fg"],
-                font=("Segoe UI", 8),
+                font=FONTS["sm"],
                 padx=7,
-                pady=3,
+                pady=4,
+                wraplength=360,
+                justify="left",
             )
             lbl.pack(padx=1, pady=1)
+            tw.update_idletasks()
+            tw_w = tw.winfo_reqwidth()
+            tw_h = tw.winfo_reqheight()
+            sw = widget.winfo_screenwidth()
+            sh = widget.winfo_screenheight()
             x = widget.winfo_rootx()
             y = widget.winfo_rooty() + widget.winfo_height() + 4
-            tw.geometry(f"+{x}+{y}")
+            if x + tw_w + 6 > sw:
+                x = max(4, sw - tw_w - 6)
+            if y + tw_h + 6 > sh:
+                y = max(4, widget.winfo_rooty() - tw_h - 4)
+            tw.geometry(f"+{max(4, x)}+{max(4, y)}")
             state["win"] = tw
         except tk.TclError:
             pass
 
     def on_enter(_event):
         hide()
-        state["after_id"] = widget.after(350, show)
+        state["after_id"] = widget.after(delay_ms, show)
 
     widget.bind("<Enter>", on_enter, add="+")
     widget.bind("<Leave>", hide, add="+")
     widget.bind("<ButtonPress>", hide, add="+")
+    widget.bind("<Destroy>", hide, add="+")

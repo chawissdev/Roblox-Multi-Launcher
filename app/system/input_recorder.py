@@ -24,10 +24,7 @@ import time
 from typing import Callable
 
 from app.core.macro_model import (
-    MOD_ALT,
-    MOD_CONTROL,
-    MOD_SHIFT,
-    MOD_WIN,
+    _VK_TO_MOD_BIT,
     MacroStep,
     clamp_unit,
     name_from_vk,
@@ -74,19 +71,8 @@ DEFAULT_IGNORED_HOTKEYS: tuple[str, ...] = (
     "Ctrl+Shift+P",
 )
 
-_MOD_VK_MAP = {
-    0x10: MOD_SHIFT,
-    0xA0: MOD_SHIFT,
-    0xA1: MOD_SHIFT,
-    0x11: MOD_CONTROL,
-    0xA2: MOD_CONTROL,
-    0xA3: MOD_CONTROL,
-    0x12: MOD_ALT,
-    0xA4: MOD_ALT,
-    0xA5: MOD_ALT,
-    0x5B: MOD_WIN,
-    0x5C: MOD_WIN,
-}
+# Modifier virtual-key code -> MOD_* bit; the one table lives in macro_model.
+_MOD_VK_MAP = _VK_TO_MOD_BIT
 
 
 if sys.platform == "win32":
@@ -95,16 +81,7 @@ if sys.platform == "win32":
     LPARAM = ctypes.c_ssize_t
     HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, WPARAM, LPARAM)
 
-    class _POINT(ctypes.Structure):
-        _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
-
-    class _RECT(ctypes.Structure):
-        _fields_ = [
-            ("left", wintypes.LONG),
-            ("top", wintypes.LONG),
-            ("right", wintypes.LONG),
-            ("bottom", wintypes.LONG),
-        ]
+    from app.system.win_utils import _POINT, _RECT
 
     class _KBDLLHOOKSTRUCT(ctypes.Structure):
         _fields_ = [
@@ -650,7 +627,7 @@ class InputRecorder:
         if sys.platform == "win32" and self._u32 is not None and self._hook_tid:
             try:
                 self._u32.PostThreadMessageW(self._hook_tid, WM_QUIT, 0, 0)
-            except Exception:
+            except Exception:  # hook thread already gone
                 pass
         if self._hook_thread and self._hook_thread.is_alive():
             self._hook_thread.join(timeout=2.0)

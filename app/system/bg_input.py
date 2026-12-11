@@ -19,6 +19,10 @@ from typing import Callable
 
 from app.core.macro_model import EXTENDED_VKS, clamp_unit, vk_from_name
 
+# Module logger for WARNING+ traces (error.log). Not named `logger`: the input classes take a
+# `logger` argument for the optional macro debug log.
+_log = logging.getLogger(__name__)
+
 # Window messages
 WM_KEYDOWN = 0x0100
 WM_KEYUP = 0x0101
@@ -124,7 +128,7 @@ def per_monitor_dpi_v2(user32=None):
         if prev:
             try:
                 fn(prev)
-            except Exception:
+            except Exception:  # restoring the thread DPI context is best effort
                 pass
 
 
@@ -169,7 +173,7 @@ def _map_vk_with_layout(user32, hwnd: int, vk: int) -> int:
                     hkl = get_kl(tid)
                     if hkl:
                         return int(map_ex(vk, 0, hkl)) & 0xFF
-            except Exception:
+            except Exception:  # fall back to the system layout below
                 pass
     if hasattr(user32, "MapVirtualKeyW"):
         try:
@@ -255,7 +259,24 @@ def resolve_client_point(
     return (max(0, min(width - 1, px)), max(0, min(height - 1, py)))
 
 
-class BackgroundInput:
+class _ClientPointMixin:
+    """`resolve_point` for every input backend; each backend supplies `get_client_size(hwnd)`."""
+
+    def resolve_point(
+        self,
+        hwnd: int,
+        *,
+        x: int = 0,
+        y: int = 0,
+        rx: float = 0.5,
+        ry: float = 0.5,
+        coord_mode: str = "relative",
+    ) -> tuple[int, int] | None:
+        w, h = self.get_client_size(hwnd)
+        return resolve_client_point(w, h, x=x, y=y, rx=rx, ry=ry, coord_mode=coord_mode)
+
+
+class BackgroundInput(_ClientPointMixin):
     """Dispatches keyboard and mouse input to a window via Win32 `PostMessageW`."""
 
     mode = "background"
@@ -395,19 +416,6 @@ class BackgroundInput:
                     time.sleep(delay_s)
         return ok
 
-    def resolve_point(
-        self,
-        hwnd: int,
-        *,
-        x: int = 0,
-        y: int = 0,
-        rx: float = 0.5,
-        ry: float = 0.5,
-        coord_mode: str = "relative",
-    ) -> tuple[int, int] | None:
-        w, h = self.get_client_size(hwnd)
-        return resolve_client_point(w, h, x=x, y=y, rx=rx, ry=ry, coord_mode=coord_mode)
-
     def mouse_move(self, hwnd: int, x: int, y: int) -> bool:
         return self._post(hwnd, WM_MOUSEMOVE, 0, make_client_lparam(x, y))
 
@@ -458,7 +466,7 @@ def compute_approach_points(
     return pts
 
 
-class ForegroundInput:
+class ForegroundInput(_ClientPointMixin):
     """Dispatches keyboard and mouse input via `SendInput` after focusing target `hwnd`.
 
     Always restores previous foreground window, cursor position, and minimized state on session exit,
@@ -566,7 +574,8 @@ class ForegroundInput:
             try:
                 cb(hwnd, reason)
             except Exception:
-                pass
+                # At most once per window every 3 s (the throttle above), so this can't flood error.log.
+                _log.warning("Focus-skip callback failed (reason=%s)", reason, exc_info=True)
 
     def _verify_focus(self, hwnd: int, clock: Callable[[], float] | None = None) -> bool:
         """Ensure `hwnd` is foreground before dispatching SendInput; never send to wrong window."""
@@ -591,7 +600,7 @@ class ForegroundInput:
                 pt = _POINT()
                 if self.user32.GetCursorPos(ctypes.byref(pt)):
                     return (int(pt.x), int(pt.y))
-        except Exception:
+        except Exception:  # no cursor position: nothing to restore later
             pass
         return None
 
@@ -602,7 +611,7 @@ class ForegroundInput:
             try:
                 with per_monitor_dpi_v2(self.user32):
                     self.user32.SetCursorPos(prev_cursor[0], prev_cursor[1])
-            except Exception:
+            except Exception:  # restoring the cursor is best effort
                 pass
         if self.skip_fg_restore:
             return
@@ -612,7 +621,7 @@ class ForegroundInput:
                     self.win_utils._focus_window(prev_fg)
                 else:
                     self.user32.SetForegroundWindow(prev_fg)
-        except Exception:
+        except Exception:  # the old window may be gone: restoring focus is best effort
             pass
 
     @contextlib.contextmanager
@@ -642,7 +651,7 @@ class ForegroundInput:
                     try:
                         if self.user32.IsWindow(mh):
                             self.user32.ShowWindow(mh, 6)  # SW_MINIMIZE
-                    except Exception:
+                    except Exception:  # window may have closed meanwhile
                         pass
                 self._restore_cursor_and_fg(prev_cursor, prev_fg)
 
@@ -661,19 +670,6 @@ class ForegroundInput:
             with per_monitor_dpi_v2(self.user32):
                 return self.win_utils.get_client_size(hwnd)
         return (0, 0)
-
-    def resolve_point(
-        self,
-        hwnd: int,
-        *,
-        x: int = 0,
-        y: int = 0,
-        rx: float = 0.5,
-        ry: float = 0.5,
-        coord_mode: str = "relative",
-    ) -> tuple[int, int] | None:
-        w, h = self.get_client_size(hwnd)
-        return resolve_client_point(w, h, x=x, y=y, rx=rx, ry=ry, coord_mode=coord_mode)
 
     @contextlib.contextmanager
     def session(self, hwnd: int):
@@ -724,7 +720,7 @@ class ForegroundInput:
                 try:
                     if was_min and self.user32.IsWindow(hwnd):
                         self.user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
-                except Exception:
+                except Exception:  # window may have closed meanwhile
                     pass
                 self._restore_cursor_and_fg(prev_cursor, prev_fg, skip_hwnd=hwnd)
 
@@ -790,7 +786,7 @@ class ForegroundInput:
                 self.user32.BringWindowToTop(hwnd)
                 self.user32.SetForegroundWindow(hwnd)
             self._sleep_fn(0.03)
-        except Exception:
+        except Exception:  # focus may be refused: checked right below
             pass
         focused = self._is_hwnd_focused(hwnd)
         if focused:
@@ -1075,7 +1071,7 @@ class ForegroundInput:
         return self._send_inputs(inp)
 
 
-class FakeInput:
+class FakeInput(_ClientPointMixin):
     """In-memory mock input backend for fast, deterministic unit tests."""
 
     def __init__(
@@ -1110,19 +1106,6 @@ class FakeInput:
     def get_client_size(self, hwnd: int) -> tuple[int, int]:
         info = self.windows.get(hwnd)
         return (info[0], info[1]) if info else (0, 0)
-
-    def resolve_point(
-        self,
-        hwnd: int,
-        *,
-        x: int = 0,
-        y: int = 0,
-        rx: float = 0.5,
-        ry: float = 0.5,
-        coord_mode: str = "relative",
-    ) -> tuple[int, int] | None:
-        w, h = self.get_client_size(hwnd)
-        return resolve_client_point(w, h, x=x, y=y, rx=rx, ry=ry, coord_mode=coord_mode)
 
     @contextlib.contextmanager
     def session(self, hwnd: int):

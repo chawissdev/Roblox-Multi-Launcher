@@ -10,6 +10,51 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+# ASCII digits only: str.isdigit() / \d also accept "١٢٣", "²", ...
+_ASCII_ID_RE = re.compile(r"[0-9]{1,20}")
+_UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
+def _is_roblox_https(url: str) -> bool:
+    """True for https://roblox.com/... and https://<anything>.roblox.com/... only."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return False
+    return parts.scheme.lower() == "https" and (host == "roblox.com" or host.endswith(".roblox.com"))
+
+
+def _check_id(value, what: str = "ID") -> str:
+    s = str(value if value is not None else "").strip()
+    if not _ASCII_ID_RE.fullmatch(s):
+        raise ValueError(f"Invalid {what}: expected a number, got {s[:40]!r}.")
+    return s
+
+
+def _check_job_id(value) -> str:
+    s = str(value or "").strip()
+    if not _UUID_RE.fullmatch(s):
+        raise ValueError(f"Invalid server Job ID: expected a Roblox server id (UUID), got {s[:40]!r}.")
+    return s
+
+
+class _RobloxOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """urllib copies request headers (our Cookie header included) to wherever a redirect points,
+    even another host or plain http. Follow only https redirects that stay on roblox.com."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _is_roblox_https(newurl):
+            try:
+                host = urllib.parse.urlsplit(newurl).hostname or "?"
+            except ValueError:
+                host = "?"
+            raise urllib.error.URLError(f"Refused a redirect from Roblox to a non-Roblox address ({host}).")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_RobloxOnlyRedirectHandler)
+
 
 class RobloxAPI:
     USER_AGENT = "Roblox/WinInet"
@@ -23,12 +68,14 @@ class RobloxAPI:
             "Accept": "application/json",
         }
         if cookie and cookie.strip():
+            if not _is_roblox_https(url):
+                raise ValueError("Refusing to send the Roblox cookie to a non-Roblox address.")
             headers["Cookie"] = f".ROBLOSECURITY={cookie.strip()}"
         if extra_headers:
             headers.update(extra_headers)
         req = urllib.request.Request(url, data=body, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
+            with _OPENER.open(req, timeout=15) as resp:
                 return resp.status, dict(resp.headers), resp.read().decode("utf-8", errors="replace")
         except urllib.error.HTTPError as e:
             return e.code, dict(e.headers), e.read().decode("utf-8", errors="replace")
@@ -86,7 +133,7 @@ class RobloxAPI:
         games = payload.get("data") or []
         if not games or not games[0].get("rootPlaceId"):
             raise RuntimeError(f"Root Place ID not found for Universe ID {universe_id}.")
-        return str(games[0]["rootPlaceId"])
+        return _check_id(games[0]["rootPlaceId"], "root place ID")
 
     @staticmethod
     def resolve_share_link(cookie: str, share_code: str) -> dict:
@@ -118,9 +165,10 @@ class RobloxAPI:
 
         raw_place_id = ps_data.get("placeId")
         raw_universe_id = ps_data.get("universeId")
-        place_id = str(raw_place_id) if raw_place_id else ""
+        # Values from the response go into the launch URL: accept plain numeric IDs only.
+        place_id = _check_id(raw_place_id, "place ID") if raw_place_id else ""
         if not place_id and raw_universe_id:
-            place_id = RobloxAPI.get_place_id_from_universe_id(cookie, str(raw_universe_id))
+            place_id = RobloxAPI.get_place_id_from_universe_id(cookie, _check_id(raw_universe_id, "universe ID"))
 
         link_code = str(ps_data.get("linkCode") or "")
         access_code = str(ps_data.get("accessCode") or "")
@@ -160,7 +208,7 @@ class RobloxAPI:
         if not t:
             raise ValueError("Target Place ID or Server Link is empty.")
 
-        if t.isdigit():
+        if _ASCII_ID_RE.fullmatch(t):
             return {"type": "place", "place_id": t}
 
         parsed_url = urllib.parse.urlparse(t)
@@ -177,7 +225,7 @@ class RobloxAPI:
                 return {"type": "share", "share_code": code_list[0].strip()}
 
         # Game URL (with optional privateServerLinkCode / linkCode)
-        place_match = re.search(r"roblox\.com/games/(\d+)", t, re.IGNORECASE)
+        place_match = re.search(r"roblox\.com/games/([0-9]{1,20})(?![0-9])", t, re.IGNORECASE)
         if place_match:
             place_id = place_match.group(1)
             link_codes = qs_lower.get("privateserverlinkcode") or qs_lower.get("linkcode")
@@ -235,7 +283,7 @@ class RobloxAPI:
         clean_ids = []
         for uid in user_ids or []:
             s = str(uid).strip()
-            if s.isdigit():
+            if _ASCII_ID_RE.fullmatch(s):
                 clean_ids.append(int(s))
         if not clean_ids:
             return {}
@@ -279,7 +327,7 @@ class RobloxAPI:
     ) -> list:
         """Fetch public server list for `place_id` from Roblox Games API."""
         pid = str(place_id or "").strip()
-        if not pid.isdigit():
+        if not _ASCII_ID_RE.fullmatch(pid):
             raise ValueError("Place ID must be numeric to fetch public servers.")
         sort_val = "Desc" if str(sort_order).lower() == "desc" else "Asc"
         servers = []
@@ -351,7 +399,7 @@ class RobloxAPI:
         launch_time = str(int(time.time() * 1000))
 
         if follow_user_id and str(follow_user_id).strip():
-            fuid = str(follow_user_id).strip()
+            fuid = _check_id(follow_user_id, "user ID to follow")
             place_launcher_url = (
                 f"https://assetgame.roblox.com/game/PlaceLauncher.ashx?"
                 f"request=RequestFollowUser&browserTrackerId={tracker_id}"
@@ -388,12 +436,13 @@ class RobloxAPI:
             else:
                 place_id = parsed["place_id"]
                 if job_id and job_id.strip():
+                    jid = _check_job_id(job_id)
                     place_launcher_url = (
                         f"https://assetgame.roblox.com/game/PlaceLauncher.ashx?"
                         f"request=RequestGameJob&browserTrackerId={tracker_id}"
-                        f"&placeId={place_id}&gameId={urllib.parse.quote(job_id.strip())}"
+                        f"&placeId={place_id}&gameId={urllib.parse.quote(jid)}"
                     )
-                    details = f"PlaceId={place_id}, JobId={job_id.strip()}"
+                    details = f"PlaceId={place_id}, JobId={jid}"
                 else:
                     place_launcher_url = (
                         f"https://assetgame.roblox.com/game/PlaceLauncher.ashx?"
@@ -416,7 +465,13 @@ class RobloxAPI:
             cookie, target=target, job_id=job_id, follow_user_id=follow_user_id
         )
         if sys.platform == "win32":
-            os.startfile(uri)
+            try:
+                os.startfile(uri)
+            except OSError as e:
+                # The original message ends with the whole URI, auth ticket included, and launch
+                # errors are shown in the status bar / Activity Log. Re-raise without it.
+                reason = e.strerror or type(e).__name__
+                raise OSError(f"Could not open Roblox (roblox-player protocol): {reason}") from None
             return details, tracker_id
         raise RuntimeError("Launching Roblox client is only supported on Windows.")
 

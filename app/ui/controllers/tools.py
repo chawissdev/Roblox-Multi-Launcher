@@ -1,14 +1,28 @@
 """Multi-Roblox toggle, toasts, hotkeys, 10-minute tasks timer, window arrange and password."""
 
 import contextlib
+import hmac
+import logging
+import os
 import threading
 import time
 import tkinter as tk
 from tkinter import messagebox
 
-from app.config import THEME
+import app.config as app_config
+from app.config import FONTS, THEME
+from app.core import error_log
+from app.system import folder_acl
 from app.core.periodic import PERIODIC_INTERVAL_MS, periodic_enabled, periodic_result_message, periodic_status
-from app.ui.dialogs.input_dialog import ask_string
+from app.ui.controllers.accounts import MIN_MASTER_PASSWORD_LEN
+from app.ui.dialogs.input_dialog import ask_choice, ask_string
+
+logger = logging.getLogger(__name__)
+
+# The folder-permission warning runs a moment after startup. Tests turn this off (tests/__init__.py)
+# because the app they build uses the real project folder as BASE_DIR.
+FOLDER_ACCESS_STARTUP_CHECK = True
+FOLDER_ACCESS_CHECK_DELAY_MS = 2000
 
 
 class WindowToolsMixin:
@@ -30,19 +44,21 @@ class WindowToolsMixin:
         self._on_setting_changed()
 
     def _show_toast(self, msg: str, duration_ms: int = 1400):
+        msg = error_log.mask_secrets(str(msg))
+
         def _do():
             self._hide_toast()
             try:
                 tw = tk.Toplevel(self)
                 tw.overrideredirect(True)
                 tw.attributes("-topmost", True)
-                tw.configure(bg="#111827")
+                tw.configure(bg=THEME["ink"])
                 lbl = tk.Label(
                     tw,
                     text=msg,
-                    bg="#111827",
-                    fg="#f8fafc",
-                    font=("Segoe UI", 8, "bold"),
+                    bg=THEME["ink"],
+                    fg=THEME["fg_bright"],
+                    font=FONTS["sm_bold"],
                     padx=10,
                     pady=5,
                     highlightthickness=1,
@@ -50,9 +66,17 @@ class WindowToolsMixin:
                 )
                 lbl.pack()
                 tw.update_idletasks()
+                tw_w = tw.winfo_reqwidth()
+                tw_h = tw.winfo_reqheight()
+                sw = self.winfo_screenwidth()
+                sh = self.winfo_screenheight()
                 x = self.winfo_pointerx() + 16
                 y = self.winfo_pointery() + 16
-                tw.geometry(f"+{x}+{y}")
+                if x + tw_w + 8 > sw:
+                    x = max(8, sw - tw_w - 8)
+                if y + tw_h + 8 > sh:
+                    y = max(8, self.winfo_pointery() - tw_h - 12)
+                tw.geometry(f"+{max(8, x)}+{max(8, y)}")
                 self._toast_win = tw
                 if duration_ms > 0:
                     self._toast_after_id = self.after(duration_ms, self._hide_toast)
@@ -65,15 +89,31 @@ class WindowToolsMixin:
         if self._toast_after_id:
             try:
                 self.after_cancel(self._toast_after_id)
-            except Exception:
+            except Exception:  # timer already fired, or Tk is gone
                 pass
             self._toast_after_id = None
         if self._toast_win:
             try:
                 self._toast_win.destroy()
-            except Exception:
+            except Exception:  # toast already destroyed
                 pass
             self._toast_win = None
+
+    @staticmethod
+    def _hotkeys_failed_message(failed, labels) -> str:
+        """Status text when no global hotkey could be registered, naming the busy keys when known."""
+        names = []
+        for i in failed or []:
+            name = (labels or {}).get(i, "")
+            if name and name not in names:
+                names.append(name)
+        if not names:
+            return "Could not register Global Hotkeys (keys may be in use by another app)."
+        shown = ", ".join(names[:6]) + (f" +{len(names) - 6} more" if len(names) > 6 else "")
+        return (
+            f"Global Hotkeys unavailable: {shown} already in use "
+            "(another launcher window or app may hold them). Close it, then toggle Global Hotkeys in Watcher."
+        )
 
     def _toggle_hotkeys(self, save: bool = True):
         if hasattr(self, "_build_all_hotkey_bindings"):
@@ -101,7 +141,7 @@ class WindowToolsMixin:
                         msg += f" (busy: {bad})"
                     self._set_status(msg, log=True)
                 else:
-                    self._set_status("Could not register Global Hotkeys (keys may be in use by another app).", log=True)
+                    self._set_status(self._hotkeys_failed_message(failed, labels), log=True)
             else:
                 self._set_status(
                     f"Launcher hotkeys OFF (Stop {play_stop_hk} stays active).",
@@ -137,7 +177,7 @@ class WindowToolsMixin:
         if self._periodic_timer_id:
             try:
                 self.after_cancel(self._periodic_timer_id)
-            except Exception:
+            except Exception:  # timer already fired, or Tk is gone
                 pass
             self._periodic_timer_id = None
         self._periodic_next_ts = None
@@ -256,19 +296,132 @@ class WindowToolsMixin:
             self._refresh_table()
         self._set_status(f"Closed {n} Roblox process(es).", log=True)
 
-    def _change_password(self):
-        pw = ask_string(
+    # -----------------------------
+    # Folder permissions (other Windows accounts on this PC)
+    # -----------------------------
+    def _schedule_folder_access_check(self):
+        if FOLDER_ACCESS_STARTUP_CHECK:
+            self._folder_access_check_id = self.after(FOLDER_ACCESS_CHECK_DELAY_MS, self._check_folder_access)
+
+    def _folder_access_targets(self) -> list:
+        """The app folder (code + default data) and the data folder, if it is somewhere else."""
+        dirs = [app_config.BASE_DIR]
+        if os.path.normcase(os.path.abspath(app_config.DATA_DIR)) != os.path.normcase(os.path.abspath(app_config.BASE_DIR)):
+            dirs.append(app_config.DATA_DIR)
+        return dirs
+
+    def _check_folder_access(self):
+        """Warn once per start if other local users can change the app or data folder. Nothing is
+        changed unless the user clicks "Restrict now" and then confirms."""
+        self._folder_access_check_id = None
+        if getattr(self, "_folder_acl_ignore", False):
+            return
+        loose = {}
+        for d in self._folder_access_targets():
+            try:
+                found = folder_acl.find_loose_write_access(d)
+            except Exception as e:
+                logger.warning("Could not check permissions of %s: %s", d, e)
+                continue
+            if found:
+                loose[d] = found
+        if not loose:
+            return
+        who = sorted({a.name for found in loose.values() for a in found})
+        where = "\n".join(f"  {d}" for d in loose)
+        message = (
+            f"Other Windows accounts on this PC ({', '.join(who)}) can change files in:\n{where}\n\n"
+            "They can't read your cookies (those are encrypted), but they could change the app's code "
+            "or copy the encrypted accounts file to try passwords on it.\n\n"
+            "Restrict the folder so only your account (plus SYSTEM and Administrators) can use it?"
+        )
+        choice = ask_choice(
             self,
-            "Change Master Password",
-            "Enter a new master password,\n"
+            "Folder Access Warning",
+            message,
+            [("restrict", "Restrict now"), ("later", "Not now"), ("never", "Don't ask again")],
+        )
+        if choice == "never":
+            self._folder_acl_ignore = True
+            try:
+                self._save_accounts()
+            except Exception as e:
+                logger.exception("Could not save the folder warning setting")
+                self._append_log(f"Could not save settings: {error_log.summary(e)}")
+            self._append_log("Folder access warning turned off.")
+        elif choice == "restrict":
+            self._confirm_and_restrict_folders(list(loose))
+
+    def _confirm_and_restrict_folders(self, dirs: list):
+        undo = "\n".join(f'  icacls "{d}" /reset /T' for d in dirs)
+        if not messagebox.askyesno(
+            "Restrict Folder Access",
+            "Only your Windows account, SYSTEM and Administrators will be able to open or change:\n"
+            + "\n".join(f"  {d}" for d in dirs)
+            + "\n\nOther accounts on this PC lose access to it (including any second account of yours). "
+            f"To undo later, run in a terminal:\n{undo}\n\nContinue?",
+            parent=self,
+        ):
+            return
+        self._set_status("Restricting folder access...")
+
+        def work():
+            results = []
+            for d in dirs:
+                try:
+                    results.append((d,) + tuple(folder_acl.restrict_to_current_user(d)))
+                except Exception as e:  # never let a worker exception vanish
+                    results.append((d, False, error_log.summary(e)))
+            self.after(0, lambda: self._on_folders_restricted(results))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_folders_restricted(self, results: list):
+        failed = [(d, msg) for d, ok, msg in results if not ok]
+        for d, ok, msg in results:
+            if ok:
+                self._append_log(f"Folder access restricted: {d}")
+        if failed:
+            details = "\n".join(f"{d}: {msg}" for d, msg in failed)
+            self._set_status("Could not restrict folder access.", log=True)
+            messagebox.showerror("Folder Access Not Changed", details, parent=self)
+        else:
+            self._set_status("Folder access restricted to your account.", log=True)
+
+    def _change_password(self):
+        """Needs the current password (if one is set) and the new one typed twice. The new password
+        becomes active only after the file was saved with it, so a failed save locks nobody out."""
+        title = "Change Master Password"
+        old = self.master_password or ""
+        if old:
+            current = ask_string(self, title, "Enter your current master password:", show="*")
+            if current is None:
+                self._bring_to_front()
+                return
+            if not hmac.compare_digest(current.encode("utf-8"), old.encode("utf-8")):
+                messagebox.showerror("Wrong Password", "That is not the current master password. Nothing was changed.", parent=self)
+                self._bring_to_front()
+                return
+        pw = self._ask_new_master_password(
+            title,
+            f"Enter a new master password (at least {MIN_MASTER_PASSWORD_LEN} characters),\n"
             "or leave blank to protect accounts with your Windows account instead (no password):",
-            show="*",
         )
         self._bring_to_front()
         if pw is None:
             return
         self.master_password = pw
-        self._save_accounts()
+        try:
+            self._save_accounts()
+        except Exception as e:
+            self.master_password = old
+            logger.exception("Could not save the accounts file with the new master password")
+            messagebox.showerror(
+                "Password Not Changed",
+                f"Could not save the accounts file ({error_log.summary(e)}).\nYour old password is still in use.",
+                parent=self,
+            )
+            return
         self._update_protection_label()
         if pw:
             self._set_status("Master password updated and accounts saved.", log=True)

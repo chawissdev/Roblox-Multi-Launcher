@@ -1,0 +1,661 @@
+{
+ "no_map_set": {
+  "result": [
+   false,
+   0.0,
+   "No Map Set"
+  ],
+  "account": {
+   "_status": "No Map Set"
+  },
+  "kwargs_after": {},
+  "logs": [],
+  "calls": []
+ },
+ "basic_new_pid": {
+  "result": [
+   true,
+   0.5,
+   "Launched OK, PID=50"
+  ],
+  "account": {
+   "_tracker_id": "777000111",
+   "_last_launch_ts": 5000.0,
+   "_was_launched": true,
+   "_presence_miss_count": 0,
+   "_pids": [
+    50
+   ],
+   "_status": "Launched ✓"
+  },
+  "kwargs_after": {},
+  "logs": [],
+  "calls": [
+   [
+    "enum",
+    [
+     1
+    ]
+   ],
+   [
+    "launch_account",
+    "FAKE-COOKIE-1",
+    "1818",
+    "",
+    ""
+   ],
+   [
+    "enum",
+    [
+     1
+    ]
+   ],
+   [
+    "enum",
+    [
+     1,
+     50
+    ]
+   ],
+   [
+    "cmdline",
+    50
+   ]
+  ]
+ },
+ "tracker_match_preferred": {
+  "result": [
+   true,
+   0.25,
+   "Launched OK, PID=51"
+  ],
+  "account": {
+   "_tracker_id": "777000111",
+   "_last_launch_ts": 5000.0,
+   "_was_launched": true,
+   "_presence_miss_count": 0,
+   "_pids": [
+    51
+   ],
+   "_status": "Launched ✓"
+  },
+  "kwargs_after": {},
+  "logs": [],
+  "calls": [
+   [
+    "enum",
+    []
+   ],
+   [
+    "launch_account",
+    "FAKE-COOKIE-1",
+    "1818",
+    "",
+    ""
+   ],
+   [
+    "enum",
+    [
+     50,
+     51
+    ]
+   ],
+   [
+    "cmdline",
+    50
+   ],
+   [
+    "cmdline",
+    51
+   ]
+  ]
+ },
+ "other_accounts_pids_excluded": {
+  "result": [
+   true,
+   0.25,
+   "Launched OK, PID=61"
+  ],
+  "account": {
+   "_tracker_id": "777000111",
+   "_last_launch_ts": 5000.0,
+   "_was_launched": true,
+   "_presence_miss_count": 0,
+   "_pids": [
+    61
+   ],
+   "_status": "Launched ✓"
+  },
+  "kwargs_after": {},
+  "logs": [],
+  "calls": [
+   [
+    "enum",
+    []
+   ],
+   [
+    "launch_account",
+    "FAKE-COOKIE-1",
+    "1818",
+    "",
+    ""
+   ],
+   [
+    "enum",
+    [
+     60,
+     61
+    ]
+   ],
+   [
+    "cmdline",
+    61
+   ]
+  ]
+ },
+ "timeout_no_pid": {
+  "result": [
+   true,
+   5.0,
+   "Launched OK"
+  ],
+  "account": {
+   "_tracker_id": "777000111",
+   "_last_launch_ts": 5000.0,
+   "_was_launched": true,
+   "_presence_miss_count": 0,
+   "_pids": [],
+   "_status": "Launched ✓"
+  },
+  "kwargs_after": {},
+  "logs": [],
+  "calls": [
+   [
+    "enum",
+    []
+   ],
+   [
+    "launch_account",
+    "FAKE-COOKIE-1",
+    "1818",
+    "",
+    ""
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "enum",
+    []
+   ]
+  ]
+ },
+ "stop_flag_set": {
+  "result": [
+   true,
+   0.0,
+   "Launched OK"
+  ],
+  "account": {
+   "_tracker_id": "777000111",
+   "_last_launch_ts": 5000.0,
+   "_was_launched": true,
+   "_presence_miss_count": 0,
+   "_pids": [],
+   "_status": "Launched ✓"
+  },
+  "kwargs_after": {},
+  "logs": [],
+  "calls": [
+   [
+    "enum",
+    []
+   ],
+   [
+    "launch_account",
+    "FAKE-COOKIE-1",
+    "1818",
+    "",
+    ""
+   ]
+  ]
+ },
+ "warm_start_handoff": {
+  "result": [
+   true,
+   0.5,
+   "Launched OK, PID=5"
+  ],
+  "account": {
+   "_tracker_id": "777000111",
+   "_last_launch_ts": 5000.0,
+   "_was_launched": true,
+   "_presence_miss_count": 0,
+   "_pids": [
+    5
+   ],
+   "_status": "Launched ✓"
+  },
+  "kwargs_after": {},
+  "logs": [],
+  "calls": [
+   [
+    "enum",
+    [
+     5
+    ]
+   ],
+   [
+    "launch_account",
+    "FAKE-COOKIE-1",
+    "1818",
+    "",
+    ""
+   ],
+   [
+    "enum",
+    [
+     5
+    ]
+   ],
+   [
+    "enum",
+    [
+     5
+    ]
+   ],
+   [
+    "find",
+    [],
+    "777000111",
+    "",
+    []
+   ]
+  ]
+ },
+ "auto_close_duplicate": {
+  "result": [
+   true,
+   0.25,
+   "Launched OK, PID=70"
+  ],
+  "account": {
+   "_pids": [
+    70
+   ],
+   "_tracker_id": "777000111",
+   "_last_launch_ts": 5000.0,
+   "_was_launched": true,
+   "_presence_miss_count": 0,
+   "_status": "Launched ✓"
+  },
+  "kwargs_after": {},
+  "logs": [
+   "[T] Closed previous instance for Demo001 (PID: 40)"
+  ],
+  "calls": [
+   [
+    "find",
+    [
+     40
+    ],
+    "old",
+    "100001",
+    []
+   ],
+   [
+    "close",
+    [
+     40
+    ]
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "launch_account",
+    "FAKE-COOKIE-1",
+    "1818",
+    "",
+    ""
+   ],
+   [
+    "enum",
+    [
+     70
+    ]
+   ],
+   [
+    "cmdline",
+    70
+   ]
+  ]
+ },
+ "shuffle_picks_server": {
+  "result": [
+   true,
+   0.25,
+   "Launched OK [Shuffle 3/10], PID=80"
+  ],
+  "account": {
+   "_tracker_id": "777000111",
+   "_last_launch_ts": 5000.0,
+   "_was_launched": true,
+   "_presence_miss_count": 0,
+   "_pids": [
+    80
+   ],
+   "_status": "Launched ✓"
+  },
+  "kwargs_after": {
+   "used_shuffle_jobs": [
+    "11111111-2222-3333-4444-555555555555"
+   ]
+  },
+  "logs": [],
+  "calls": [
+   [
+    "pick_server",
+    "1818",
+    {
+     "cookie": "FAKE-COOKIE-1",
+     "prefer_smallest": true,
+     "exclude_ids": []
+    }
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "launch_account",
+    "FAKE-COOKIE-1",
+    "1818",
+    "11111111-2222-3333-4444-555555555555",
+    ""
+   ],
+   [
+    "enum",
+    [
+     80
+    ]
+   ],
+   [
+    "cmdline",
+    80
+   ]
+  ]
+ },
+ "shuffle_skipped_with_job_id": {
+  "result": [
+   true,
+   0.25,
+   "Launched OK, PID=81"
+  ],
+  "account": {
+   "_tracker_id": "777000111",
+   "_last_launch_ts": 5000.0,
+   "_was_launched": true,
+   "_presence_miss_count": 0,
+   "_pids": [
+    81
+   ],
+   "_status": "Launched ✓"
+  },
+  "kwargs_after": {},
+  "logs": [],
+  "calls": [
+   [
+    "enum",
+    []
+   ],
+   [
+    "launch_account",
+    "FAKE-COOKIE-1",
+    "1818",
+    "11111111-2222-3333-4444-555555555555",
+    ""
+   ],
+   [
+    "enum",
+    [
+     81
+    ]
+   ],
+   [
+    "cmdline",
+    81
+   ]
+  ]
+ },
+ "shuffle_lookup_error_logged": {
+  "result": [
+   true,
+   0.25,
+   "Launched OK, PID=82"
+  ],
+  "account": {
+   "_tracker_id": "777000111",
+   "_last_launch_ts": 5000.0,
+   "_was_launched": true,
+   "_presence_miss_count": 0,
+   "_pids": [
+    82
+   ],
+   "_status": "Launched ✓"
+  },
+  "kwargs_after": {},
+  "logs": [
+   "[T] Shuffle lookup skipped for Demo001: API down"
+  ],
+  "calls": [
+   [
+    "pick_server",
+    "1818",
+    {
+     "cookie": "FAKE-COOKIE-1",
+     "prefer_smallest": false,
+     "exclude_ids": null
+    }
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "launch_account",
+    "FAKE-COOKIE-1",
+    "1818",
+    "",
+    ""
+   ],
+   [
+    "enum",
+    [
+     82
+    ]
+   ],
+   [
+    "cmdline",
+    82
+   ]
+  ]
+ },
+ "follow_user_no_shuffle": {
+  "result": [
+   true,
+   0.25,
+   "Launched OK, PID=83"
+  ],
+  "account": {
+   "_tracker_id": "777000111",
+   "_last_launch_ts": 5000.0,
+   "_was_launched": true,
+   "_presence_miss_count": 0,
+   "_pids": [
+    83
+   ],
+   "_status": "Launched ✓"
+  },
+  "kwargs_after": {
+   "follow_user_id": "200002"
+  },
+  "logs": [],
+  "calls": [
+   [
+    "enum",
+    []
+   ],
+   [
+    "launch_account",
+    "FAKE-COOKIE-1",
+    "",
+    "",
+    "200002"
+   ],
+   [
+    "enum",
+    [
+     83
+    ]
+   ],
+   [
+    "cmdline",
+    83
+   ]
+  ]
+ },
+ "smallest_server_capacity": {
+  "result": [
+   true,
+   0.25,
+   "Launched OK [Smallest 8/10, 42ms], PID=84"
+  ],
+  "account": {
+   "_tracker_id": "777000111",
+   "_last_launch_ts": 5000.0,
+   "_was_launched": true,
+   "_presence_miss_count": 0,
+   "_pids": [
+    84
+   ],
+   "_status": "Launched ✓"
+  },
+  "kwargs_after": {
+   "force_smallest_server": true,
+   "smallest_full_jobs": [
+    "11111111-2222-3333-4444-555555555555"
+   ],
+   "smallest_join_counts": {
+    "11111111-2222-3333-4444-555555555555": 2
+   }
+  },
+  "logs": [],
+  "calls": [
+   [
+    "pick_server",
+    "1818",
+    {
+     "cookie": "FAKE-COOKIE-1",
+     "exact_smallest": true,
+     "exclude_ids": []
+    }
+   ],
+   [
+    "enum",
+    []
+   ],
+   [
+    "launch_account",
+    "FAKE-COOKIE-1",
+    "1818",
+    "11111111-2222-3333-4444-555555555555",
+    ""
+   ],
+   [
+    "enum",
+    [
+     84
+    ]
+   ],
+   [
+    "cmdline",
+    84
+   ]
+  ]
+ }
+}

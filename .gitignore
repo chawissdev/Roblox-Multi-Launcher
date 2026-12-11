@@ -1,6 +1,8 @@
 # Secrets — encrypted account cookies, never commit
 accounts.enc.json
 *.enc.json
+# atomic-save temp file and damaged-file recovery backups (.bak may hold an old plain file)
+accounts.enc.json.*
 
 # Personal macros & debug logs
 macros.json

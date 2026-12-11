@@ -22,7 +22,6 @@ from app.core.macro_model import (
     MacroSchedule,
     MacroStep,
     find_hotkey_step_collisions,
-    format_hotkey,
     is_safe_global_hotkey,
     parse_hotkey,
     validate_steps,
@@ -51,8 +50,26 @@ from app.ui.views.macros_view import (
     SCOPE_LABELS,
 )
 
+# The launcher's own global hotkeys: (hotkey id, virtual-key code, key name, action label).
+# The one place they are defined; the actions are in MacrosMixin._launcher_hotkey_bindings.
+LAUNCHER_HOTKEYS = (
+    (1, 0x73, "F4", "Trim"),
+    (2, 0x75, "F6", "Tiny"),
+    (3, 0x76, "F7", "Grid"),
+    (4, 0x77, "F8", "Show/Hide"),
+    (5, 0x78, "F9", "Min"),
+    (6, 0x79, "F10", "Restore"),
+)
+
 # Reserved launcher hotkeys (F4, F6-F10) that per-macro hotkeys must not overwrite
-LAUNCHER_HOTKEY_NAMES = frozenset({"F4", "F6", "F7", "F8", "F9", "F10"})
+LAUNCHER_HOTKEY_NAMES = frozenset(name for _id, _vk, name, _label in LAUNCHER_HOTKEYS)
+
+# Event poll: fast while a macro runs / a recording is on / events just arrived, slow otherwise.
+MACRO_POLL_ACTIVE_MS = 100
+MACRO_POLL_IDLE_MS = 1000
+# Scheduler tick: every second while an enabled schedule exists, otherwise every 5 s.
+SCHED_TICK_ACTIVE_MS = 1000
+SCHED_TICK_IDLE_MS = 5000
 
 
 def _format_speed(val: float) -> str:
@@ -202,8 +219,13 @@ class MacrosMixin:
         if not self._macro_corrupt_backup and self.macro_storage.exists():
             try:
                 self._macro_corrupt_backup = self.macro_storage._backup_corrupt_file()
-            except Exception:
-                pass
+            except Exception as e:
+                # Without a backup, starting fresh would overwrite the only copy: stay blocked.
+                msg = f"Could not back up macros.json: {e} — fix the file or free disk space, then try again."
+                self.macro_status_var.set(msg)
+                self._append_log(f"[Macros] {msg}")
+                messagebox.showerror("Macros Backup Failed", msg, parent=self)
+                return False
         self.macro_storage._blocked_corrupt_reason = None
         self.macro_storage._loaded_ok = True
         self._macro_save_blocked = False
@@ -290,6 +312,8 @@ class MacrosMixin:
                 self.macros_view.set_accounts_row_visible(False)
                 self.macro_hotkey_var.set("(None)")
                 self.macro_next_run_var.set("Off")
+                if hasattr(self.macros_view, "sync_control_states"):
+                    self.macros_view.sync_control_states(has_macro=False, loop_mode="once", sched_enabled=False)
                 return
 
             idx = next((i for i, x in enumerate(self.macros) if x.id == m.id), 0)
@@ -314,11 +338,17 @@ class MacrosMixin:
             else:
                 self.macro_sched_value_var.set(str(m.schedule.interval_sec))
             self.macro_next_run_var.set(self.macro_scheduler.format_next_run(m, time.time()))
+            if hasattr(self.macros_view, "sync_control_states"):
+                self.macros_view.sync_control_states(
+                    has_macro=True,
+                    loop_mode=m.loop_mode,
+                    sched_enabled=bool(m.schedule.enabled),
+                )
 
             self.macros_view.refresh_steps(m.steps, select_index=select_step)
         finally:
             self._macro_ui_loading = False
-        self._update_macro_pill_and_buttons()
+            self._update_macro_pill_and_buttons()
 
     def _on_macro_selected(self):
         if self._macro_ui_loading:
@@ -779,7 +809,7 @@ class MacrosMixin:
                     self._pick_in_progress = False
                     if hasattr(self, "macros_view") and hasattr(self.macros_view, "pick_click_btn"):
                         try:
-                            self.macros_view.pick_click_btn.configure(state="normal", text="🎯 Pick Click")
+                            self.macros_view.pick_click_btn.configure(state="normal", text="+ Pick Click")
                         except tk.TclError:
                             pass
                     if not picked:
@@ -856,6 +886,21 @@ class MacrosMixin:
         self._reload_all_hotkeys()
         self._sync_macro_ui()
 
+    def _launcher_hotkey_bindings(self) -> dict:
+        """`{hotkey id: (virtual-key code, callback)}` for LAUNCHER_HOTKEYS; each callback runs on the Tk thread."""
+        actions = {
+            1: lambda: self._trim_ram(show_toast=True),
+            2: lambda: self._arrange_tiny_windows(show_toast=True),
+            3: lambda: self._arrange_windows(show_toast=True),
+            4: lambda: self._toggle_launcher_window(),
+            5: lambda: self._minimize_all(show_toast=True),
+            6: lambda: self._restore_all(show_toast=True),
+        }
+        return {
+            hk_id: (vk, lambda action=actions[hk_id]: self.after(0, action))
+            for hk_id, vk, _name, _label in LAUNCHER_HOTKEYS
+        }
+
     def _build_all_hotkey_bindings(self, include_launcher: bool | None = None) -> tuple[dict, dict[int, str]]:
         """Combine launcher/macro hotkeys; Emergency Stop (ID 101) stays active even when Global Hotkeys is off (M3)."""
         all_on = bool(self.hotkeys_var.get()) if include_launcher is None else bool(include_launcher)
@@ -863,26 +908,8 @@ class MacrosMixin:
         labels: dict[int, str] = {}
 
         if all_on:
-            bindings.update(
-                {
-                    1: (0x73, lambda: self.after(0, lambda: self._trim_ram(show_toast=True))),
-                    2: (0x75, lambda: self.after(0, lambda: self._arrange_tiny_windows(show_toast=True))),
-                    3: (0x76, lambda: self.after(0, lambda: self._arrange_windows(show_toast=True))),
-                    4: (0x77, lambda: self.after(0, self._toggle_launcher_window)),
-                    5: (0x78, lambda: self.after(0, lambda: self._minimize_all(show_toast=True))),
-                    6: (0x79, lambda: self.after(0, lambda: self._restore_all(show_toast=True))),
-                }
-            )
-            labels.update(
-                {
-                    1: "F4 (Trim)",
-                    2: "F6 (Tiny)",
-                    3: "F7 (Grid)",
-                    4: "F8 (Show/Hide)",
-                    5: "F9 (Min)",
-                    6: "F10 (Restore)",
-                }
-            )
+            bindings.update(self._launcher_hotkey_bindings())
+            labels.update({hk_id: f"{name} ({label})" for hk_id, _vk, name, label in LAUNCHER_HOTKEYS})
 
             rec_hk = self.macro_settings.get("record_hotkey", "F11")
             if rec_hk:
@@ -1002,7 +1029,7 @@ class MacrosMixin:
             self.macro_status_var.set("Create or select a macro first.")
             return
         warn = self._warn_step_hotkey_collisions(m)
-        ok, msg = self.macro_engine.start_macro(m, accounts=self.accounts)
+        ok, msg = self._start_macro(m, accounts=self.accounts)
         if ok and warn:
             msg = f"{msg} ({warn})"
         self.macro_status_var.set(msg)
@@ -1043,7 +1070,7 @@ class MacrosMixin:
                     release_vks = _hotkey_release_vks(hk_mods, hk_vk)
                 except ValueError:
                     pass
-            ok, msg = self.macro_engine.start_macro(
+            ok, msg = self._start_macro(
                 m,
                 accounts=self.accounts,
                 wait_release_vks=release_vks,
@@ -1075,7 +1102,7 @@ class MacrosMixin:
             self._show_toast(msg, duration_ms=1200)
             return
         warn = self._warn_step_hotkey_collisions(m)
-        ok, msg = self.macro_engine.start_macro(
+        ok, msg = self._start_macro(
             m,
             accounts=self.accounts,
             wait_release_vks=_hotkey_release_vks(mods, vk),
@@ -1183,6 +1210,8 @@ class MacrosMixin:
             ignored_hotkeys=ignored,
             record_mouse_move=bool(self.macro_settings.get("record_mouse_move", False)),
         )
+        if ok:
+            self._ensure_fast_macro_poll()  # show the live step counter at full speed
         if not ok:
             self._recording_target_macro_id = None
             msg = self.input_recorder._start_error or "Could not start input recorder."
@@ -1244,7 +1273,7 @@ class MacrosMixin:
             loop_mode="once",
             steps=test_steps,
         )
-        ok, msg = self.macro_engine.start_macro(probe_macro, accounts=self.accounts)
+        ok, msg = self._start_macro(probe_macro, accounts=self.accounts)
         if ok and mode == "background":
             msg += " (Note: Roblox ignores PostMessageW in background; switch to Foreground if no effect.)"
         self.macro_status_var.set(msg)
@@ -1254,20 +1283,50 @@ class MacrosMixin:
     # -----------------------------
     # Timers & Shutdown (Tk main thread only)
     # -----------------------------
+    def _start_macro(self, macro, **kwargs):
+        """Start a macro on the engine and poll its events at full speed while it runs."""
+        ok, msg = self.macro_engine.start_macro(macro, **kwargs)
+        if ok:
+            self._ensure_fast_macro_poll()
+        return ok, msg
+
+    def _ensure_fast_macro_poll(self):
+        """If the pending poll is the slow idle one, bring it forward. A poll already on the fast
+        delay is left alone, so starting things doesn't keep re-arming the timer."""
+        if getattr(self, "_macro_poll_delay", None) != MACRO_POLL_ACTIVE_MS:
+            self._schedule_macro_poll()
+
+    def _macro_poll_delay_ms(self, had_events: bool = False) -> int:
+        """Poll fast only while something can produce events; otherwise the loop would wake the
+        app 10 times a second for nothing (also while minimized)."""
+        try:
+            active = had_events or self.input_recorder.is_recording or bool(self.macro_engine.running_macro_ids())
+        except Exception:
+            active = True
+        return MACRO_POLL_ACTIVE_MS if active else MACRO_POLL_IDLE_MS
+
+    def _has_active_schedule(self) -> bool:
+        return any(
+            getattr(m, "enabled", False) and getattr(getattr(m, "schedule", None), "enabled", False)
+            for m in self.macros
+        )
+
     def _schedule_macro_poll(self):
         self._cancel_macro_poll()
-        self._macro_poll_id = self.after(100, self._poll_macro_events)
+        self._macro_poll_delay = MACRO_POLL_ACTIVE_MS
+        self._macro_poll_id = self.after(MACRO_POLL_ACTIVE_MS, self._poll_macro_events)
 
     def _cancel_macro_poll(self):
         if self._macro_poll_id:
             try:
                 self.after_cancel(self._macro_poll_id)
-            except Exception:
+            except Exception:  # timer already fired, or Tk is gone
                 pass
             self._macro_poll_id = None
 
     def _poll_macro_events(self):
         self._macro_poll_id = None
+        events, rec_added = [], 0
         try:
             # 1) Live recorder step counter updates
             rec_added = 0
@@ -1318,7 +1377,8 @@ class MacrosMixin:
             if events or rec_added:
                 self._update_macro_pill_and_buttons()
         finally:
-            self._macro_poll_id = self.after(100, self._poll_macro_events)
+            self._macro_poll_delay = self._macro_poll_delay_ms(bool(events or rec_added))
+            self._macro_poll_id = self.after(self._macro_poll_delay, self._poll_macro_events)
 
     def _schedule_macro_scheduler_tick(self):
         self._cancel_macro_scheduler_tick()
@@ -1328,7 +1388,7 @@ class MacrosMixin:
         if self._macro_sched_id:
             try:
                 self.after_cancel(self._macro_sched_id)
-            except Exception:
+            except Exception:  # timer already fired, or Tk is gone
                 pass
             self._macro_sched_id = None
 
@@ -1341,7 +1401,7 @@ class MacrosMixin:
                 running = self.macro_engine.running_macro_ids()
                 due_macros = self.macro_scheduler.due(self.macros, now, running_ids=running)
                 for m in due_macros:
-                    ok, msg = self.macro_engine.start_macro(m, accounts=self.accounts)
+                    ok, msg = self._start_macro(m, accounts=self.accounts)
                     if not ok and "already running" in msg.lower():
                         self._append_log(f"[Macro Schedule] Skipped '{m.name}' (another foreground macro is running).")
                     else:
@@ -1352,7 +1412,9 @@ class MacrosMixin:
             if sel is not None:
                 self.macro_next_run_var.set(self.macro_scheduler.format_next_run(sel, now))
         finally:
-            self._macro_sched_id = self.after(1000, self._tick_macro_scheduler)
+            # Every second while a schedule exists; otherwise just often enough to notice a new one.
+            delay = SCHED_TICK_ACTIVE_MS if self._has_active_schedule() else SCHED_TICK_IDLE_MS
+            self._macro_sched_id = self.after(delay, self._tick_macro_scheduler)
 
     def _update_macro_pill_and_buttons(self):
         self._sync_emergency_hotkey_aliases()
@@ -1364,8 +1426,8 @@ class MacrosMixin:
                 if active:
                     self.pill_macro.configure(
                         image=self._icons["macro_on"],
-                        bg="#b45309" if rec else "#0f766e",
-                        highlightbackground="#b45309" if rec else "#0f766e",
+                        bg=app_config.THEME["amber_deep"] if rec else app_config.THEME["teal"],
+                        highlightbackground=app_config.THEME["amber_deep"] if rec else app_config.THEME["teal"],
                     )
                 else:
                     self.pill_macro.configure(
@@ -1376,15 +1438,41 @@ class MacrosMixin:
             except tk.TclError:
                 pass
 
+        view = getattr(self, "macros_view", None)
+        if view is not None and hasattr(view, "update_execution_states"):
+            try:
+                sel_running = bool(self._selected_macro_id and self._selected_macro_id in running)
+                rec_hk = self.macro_settings.get("record_hotkey") or "None"
+                view.update_execution_states(
+                    selected_running=sel_running,
+                    any_running=bool(running),
+                    recording=rec,
+                    rec_hotkey=rec_hk,
+                )
+                st_low = (self.macro_status_var.get() or "").lower()
+                if rec:
+                    tone = app_config.THEME["amber_fg"]
+                elif any(k in st_low for k in ("error", "invalid", "blocked", "failed")):
+                    tone = app_config.THEME["red_fg"]
+                elif any(k in st_low for k in ("paused", "focus lost", "warning")):
+                    tone = app_config.THEME["amber_fg"]
+                elif running:
+                    tone = app_config.THEME["green_fg"]
+                else:
+                    tone = app_config.THEME["fg_dim"]
+                view.set_status_tone(tone)
+            except tk.TclError:
+                pass
+
     def _shutdown_macros(self):
         self._cancel_macro_poll()
         self._cancel_macro_scheduler_tick()
         try:
             if self.input_recorder.is_recording:
                 self.input_recorder.stop()
-        except Exception:
+        except Exception:  # app is closing: shut down the rest anyway
             pass
         try:
             self.macro_engine.close()
-        except Exception:
+        except Exception:  # app is closing: shut down the rest anyway
             pass

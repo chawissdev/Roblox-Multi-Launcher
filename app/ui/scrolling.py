@@ -138,13 +138,13 @@ def register_wheel_scroll(canvas, content, scrollbar=None):
 
 def make_scroll_area(parent, bg: str):
     """Vertical scroll area filling `parent`; returns (canvas, inner_frame) to pack content into."""
-    canvas = tk.Canvas(parent, bg=bg, highlightthickness=0, borderwidth=0)
+    canvas = tk.Canvas(parent, bg=bg, highlightthickness=0, borderwidth=0, width=1)
     scroll = ttk.Scrollbar(parent, orient="vertical", style="Minimal.Vertical.TScrollbar")
     inner = tk.Frame(canvas, bg=bg)
     win = canvas.create_window((0, 0), window=inner, anchor="nw")
     canvas.configure(yscrollcommand=scroll.set)
-    canvas.pack(side="left", fill="both", expand=True)
     scroll.pack(side="right", fill="y")
+    canvas.pack(side="left", fill="both", expand=True)
     inner.bind("<Configure>", lambda _e: schedule_clamped_scrollregion(canvas, inner))
 
     last_w = [0]
@@ -158,3 +158,17 @@ def make_scroll_area(parent, bg: str):
     canvas.bind("<Configure>", _on_canvas_cfg)
     register_wheel_scroll(canvas, inner, scrollbar=scroll)
     return canvas, inner
+
+
+def guard_combo_wheel(cb, canvas, body):
+    """Make the mouse wheel over a combobox scroll the tab instead of changing the combobox's value."""
+
+    def _on_cb_wheel(event):
+        try:
+            if body.winfo_reqheight() > canvas.winfo_height():
+                canvas.yview_scroll(wheel_steps(event.delta), "units")
+        except tk.TclError:
+            pass
+        return "break"
+
+    cb.bind("<MouseWheel>", _on_cb_wheel)

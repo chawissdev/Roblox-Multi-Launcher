@@ -267,7 +267,7 @@ class GlobalHotkeyManager:
         if hasattr(u32, "PeekMessageW"):
             try:
                 u32.PeekMessageW(ctypes.byref(msg), None, 0, 0, self.PM_NOREMOVE)
-            except Exception:
+            except Exception:  # best effort: GetMessageW below creates the queue too
                 pass
         self._ready.set()
 
@@ -286,7 +286,7 @@ class GlobalHotkeyManager:
                                 try:
                                     self.on_error(hk_id, exc)
                                 except Exception:
-                                    pass
+                                    logger.warning("Hotkey error handler failed for id=%s", hk_id, exc_info=True)
                 elif msg.message == self.WM_APP_RELOAD:
                     new_map = self._pending_bindings
                     new_relaxed = self._pending_relaxed_ids

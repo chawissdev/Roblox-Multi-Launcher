@@ -24,7 +24,6 @@ from typing import Callable
 
 from app.core.macro_model import (
     Macro,
-    MacroStep,
     build_loop_jump_map,
     vk_from_name,
 )
@@ -32,6 +31,8 @@ from app.system.bg_input import BackgroundInput, ForegroundInput, high_res_event
 
 
 MACRO_DEBUG_LOGGER_NAME = "rml.macro_debug"
+# Module logger: WARNING+ records reach error.log (the macro debug logger above only writes macro_debug.log).
+_log = logging.getLogger(__name__)
 
 
 def create_macro_debug_logger(log_path: str | None, enabled: bool) -> logging.Logger:
@@ -43,7 +44,7 @@ def create_macro_debug_logger(log_path: str | None, enabled: bool) -> logging.Lo
         try:
             h.flush()
             h.close()
-        except Exception:
+        except Exception:  # closing an old handler is best effort
             pass
         log.removeHandler(h)
     if enabled and log_path:
@@ -278,11 +279,113 @@ def _atexit_stop_all():
     for eng in list(_LIVE_ENGINES):
         try:
             eng.stop_all(wait_timeout=0.5)
-        except Exception:
+        except Exception:  # interpreter is exiting: stop the other engines anyway
             pass
 
 
 atexit.register(_atexit_stop_all)
+
+
+# Idle waits may absorb up to one frame of step overhead (see MacroEngine._step_wait).
+_MAX_CATCHUP_SEC = 0.016
+
+
+class _StepRun:
+    """State shared by the step handlers during one pass over a macro's steps in one window."""
+
+    def __init__(self, engine: "MacroEngine", macro: Macro, hwnd: int, backend, held: _WindowHeldState,
+                 handle: _MacroRunHandle, jump_map: dict[int, int]):
+        self.engine = engine
+        self.macro = macro
+        self.hwnd = hwnd
+        self.backend = backend
+        self.held = held
+        self.handle = handle
+        self.jump_map = jump_map
+        self.stop_event = handle.stop_event
+        self.speed = macro.speed
+        self.coord_mode = macro.coord_mode
+        self.log = engine._logger if engine._debug_enabled else None
+        self.loop_counters: dict[int, int] = {}
+        self.loop_slept: dict[int, bool] = {}
+        self.slept_any = False
+        # Where the schedule should be now; waits use it to absorb small step overhead.
+        self.expected_ts = engine._clock()
+
+    def mark_slept(self) -> None:
+        self.slept_any = True
+        for k in self.loop_slept:
+            self.loop_slept[k] = True
+
+    def sleep(self, seconds: float) -> bool:
+        """Pause-aware step sleep that moves the schedule on by `seconds` plus any suspended time.
+
+        Returns True if stopped.
+        """
+        stopped, susp = self.engine._sleep_for_step(
+            self.stop_event, seconds, self.macro, self.hwnd, self.backend, self.held, self.log
+        )
+        self.expected_ts += seconds + susp
+        return stopped
+
+    def hold(self, seconds: float) -> None:
+        """Keep held inputs down for `seconds` (skipped when zero or stopping)."""
+        if seconds > 0 and not self.stop_event.is_set():
+            self.mark_slept()
+            self.sleep(seconds)
+
+    def wait_if_maint_paused(self) -> bool:
+        """Wait out an Anti-AFK maintenance pause, moving the schedule on by its length. Returns True if stopped."""
+        stopped, paused_s = self.engine._wait_if_maint_paused(
+            self.stop_event, self.macro, self.hwnd, self.backend, self.held, self.log
+        )
+        self.expected_ts += paused_s
+        return stopped
+
+    def resume_if_focused(self) -> None:
+        """Press suspended held inputs again once the target window has focus."""
+        if self.held.is_suspended():
+            is_foc = getattr(self.backend, "is_focused", None)
+            if callable(is_foc) and is_foc(self.hwnd):
+                self.held.resume_os(self.log, stop_event=self.stop_event)
+
+    def _skip_was_pause(self) -> bool:
+        """True if the foreground backend skipped the last input because of a pause or Launcher focus."""
+        reason = getattr(self.backend, "last_skip_reason", "")
+        pause_fn = getattr(self.backend, "should_pause_fn", None)
+        is_paused_cb = bool(callable(pause_fn) and pause_fn())
+        return reason in ("paused", "launcher_focused") or self.engine._maint_pause.is_set() or is_paused_cb
+
+    def dispatch(self, action_fn) -> bool:
+        """Run an input step; if FG skipped due to pause or Launcher focus, wait at this step and retry."""
+        engine, backend, hwnd, held, stop_event = self.engine, self.backend, self.hwnd, self.held, self.stop_event
+        foreground = self.macro.delivery_mode == "foreground"
+        while not stop_event.is_set():
+            if not backend.is_window(hwnd):
+                return False
+            if foreground:
+                if engine._maint_pause.is_set():
+                    if self.wait_if_maint_paused():
+                        return False
+                    continue
+                self.resume_if_focused()
+            if action_fn():
+                return True
+            if not foreground or not self._skip_was_pause():
+                return False
+            t_wait = engine._clock()
+            if engine._maint_pause.is_set():
+                stopped, _ = engine._wait_if_maint_paused(stop_event, self.macro, hwnd, backend, held, self.log)
+                self.expected_ts += max(0.0, engine._clock() - t_wait)
+                if stopped:
+                    return False
+            else:
+                if held.has_any():
+                    held.suspend_os(self.log)
+                if engine._sleep(stop_event, 0.05):
+                    return False
+                self.expected_ts += max(0.0, engine._clock() - t_wait)
+        return False
 
 
 class MacroEngine:
@@ -333,7 +436,7 @@ class MacroEngine:
             try:
                 h.flush()
                 h.close()
-            except Exception:
+            except Exception:  # closing an old handler is best effort
                 pass
             self._logger.removeHandler(h)
 
@@ -458,7 +561,8 @@ class MacroEngine:
                         for p in found or ():
                             wanted_pids.add(int(p))
                     except Exception:
-                        pass
+                        # Skip this account, but leave a trace: its windows will get no input.
+                        _log.warning("Could not find the Roblox process of a macro target account", exc_info=True)
 
         return [int(hwnd) for hwnd, pid in windows if int(pid) in wanted_pids]
 
@@ -1068,327 +1172,231 @@ class MacroEngine:
         loop_idx: int,
     ) -> bool:
         """Execute `macro.steps` once; returns True if any non-zero sleep occurred."""
-        stop_event = handle.stop_event
+        run = _StepRun(self, macro, hwnd, backend, held, handle, jump_map)
+        handlers = self._step_handlers()
         steps = macro.steps
-        speed = macro.speed
-        coord_mode = macro.coord_mode
-        log = self._logger if self._debug_enabled else None
-        loop_counters: dict[int, int] = {}
-        loop_slept: dict[int, bool] = {}
-        slept_any = False
-        expected_ts = self._clock()
-        max_catchup_sec = 0.016
-
-        def _mark_slept() -> None:
-            nonlocal slept_any
-            slept_any = True
-            for k in loop_slept:
-                loop_slept[k] = True
-
-        def _dispatch_with_pause_retry(action_fn) -> bool:
-            """Run an input step; if FG skipped due to pause or Launcher focus, wait at this step and retry."""
-            nonlocal expected_ts
-            while not stop_event.is_set():
-                if not backend.is_window(hwnd):
-                    return False
-                if macro.delivery_mode == "foreground":
-                    if self._maint_pause.is_set():
-                        stopped, paused_s = self._wait_if_maint_paused(
-                            stop_event, macro, hwnd, backend, held, log
-                        )
-                        expected_ts += paused_s
-                        if stopped:
-                            return False
-                        continue
-                    if held.is_suspended():
-                        is_foc = getattr(backend, "is_focused", None)
-                        if callable(is_foc) and is_foc(hwnd):
-                            held.resume_os(log, stop_event=stop_event)
-                if action_fn():
-                    return True
-                if macro.delivery_mode != "foreground":
-                    return False
-                reason = getattr(backend, "last_skip_reason", "")
-                pause_fn = getattr(backend, "should_pause_fn", None)
-                is_paused_cb = bool(callable(pause_fn) and pause_fn())
-                if reason not in ("paused", "launcher_focused") and not self._maint_pause.is_set() and not is_paused_cb:
-                    return False
-                t_wait = self._clock()
-                if self._maint_pause.is_set():
-                    stopped, _ = self._wait_if_maint_paused(
-                        stop_event, macro, hwnd, backend, held, log
-                    )
-                    expected_ts += max(0.0, self._clock() - t_wait)
-                    if stopped:
-                        return False
-                else:
-                    if held.has_any():
-                        held.suspend_os(log)
-                    if self._sleep(stop_event, 0.05):
-                        return False
-                    expected_ts += max(0.0, self._clock() - t_wait)
-            return False
-
         pc = 0
-        while pc < len(steps) and not stop_event.is_set():
+        while pc < len(steps) and not run.stop_event.is_set():
             if not backend.is_window(hwnd):
                 self._mark_window_closed(handle, hwnd)
-                return slept_any
+                return run.slept_any
 
             if macro.delivery_mode == "foreground":
-                if self._maint_pause.is_set():
-                    stopped, paused_s = self._wait_if_maint_paused(stop_event, macro, hwnd, backend, held, log)
-                    expected_ts += paused_s
-                    if stopped:
-                        return slept_any
-                if held.is_suspended():
-                    is_foc = getattr(backend, "is_focused", None)
-                    if callable(is_foc) and is_foc(hwnd):
-                        held.resume_os(log, stop_event=stop_event)
+                if self._maint_pause.is_set() and run.wait_if_maint_paused():
+                    return run.slept_any
+                run.resume_if_focused()
 
             step = steps[pc]
-            t = step.type
-            p = step.params
-            if log:
-                log.debug("macro=%s hwnd=%s loop=%s step=%s type=%s params=%s", macro.id, hwnd, loop_idx, pc, t, p)
-
-            if t == "loop_start":
-                count = int(p["count"])
-                if count == 0:
-                    pc = jump_map[pc] + 1
-                    continue
-                loop_counters[pc] = count
-                loop_slept[pc] = False
-                pc += 1
-                continue
-
-            if t == "loop_end":
-                start_pc = jump_map[pc]
-                rem = loop_counters.get(start_pc, 1) - 1
-                if rem > 0:
-                    # Guard zero-delay inner loops from spinning CPU / flooding queues (L4)
-                    if not loop_slept.get(start_pc, False):
-                        slept_any = True
-                        yield_s = self.min_infinite_loop_ms / 1000.0
-                        self._sleep(stop_event, yield_s)
-                        expected_ts = self._clock()
-                    loop_counters[start_pc] = rem
-                    loop_slept[start_pc] = False
-                    pc = start_pc + 1
-                else:
-                    loop_counters.pop(start_pc, None)
-                    loop_slept.pop(start_pc, None)
-                    pc += 1
-                continue
-
-            if t == "wait":
-                wait_s = self._compute_wait_sec(p["ms"], p["jitter_ms"], speed)
-                if wait_s > 0:
-                    _mark_slept()
-                    if held.has_any():
-                        # Hold wait: preserve full requested duration (pause-aware, no catch-up trim)
-                        _, susp = self._sleep_for_step(stop_event, wait_s, macro, hwnd, backend, held, log)
-                        expected_ts += wait_s + susp
-                    else:
-                        # Idle wait: absorb normal step overhead (glide/SendInput) up to 1 frame (16ms),
-                        # never shrinking below 50% of requested wait and dropping excess debt after stalls.
-                        adj_wait = wait_s
-                        if macro.delivery_mode == "foreground":
-                            debt = max(0.0, self._clock() - expected_ts)
-                            if debt >= 0.0005:
-                                catchup = min(debt, max_catchup_sec, wait_s * 0.5)
-                                adj_wait = max(0.0, wait_s - catchup)
-                        if adj_wait > 0:
-                            self._sleep_for_step(stop_event, adj_wait, macro, hwnd, backend, held, log)
-                        expected_ts = self._clock()
-                pc += 1
-                continue
-
-            if t == "key_down":
-                vk = vk_from_name(p["key"])
-                if _dispatch_with_pause_retry(lambda k=vk: backend.key_down(hwnd, k)):
-                    held.add_key(vk)
-                pc += 1
-                continue
-
-            if t == "key_up":
-                vk = vk_from_name(p["key"])
-                if not held.release_key(vk, log):
-                    backend.key_up(hwnd, vk)
-                pc += 1
-                continue
-
-            if t == "key_tap":
-                vk = vk_from_name(p["key"])
-                if _dispatch_with_pause_retry(lambda k=vk: backend.key_down(hwnd, k)):
-                    held.add_key(vk)
-                try:
-                    hold_s = self._compute_wait_sec(p["hold_ms"], 0, speed)
-                    if hold_s > 0 and not stop_event.is_set():
-                        _mark_slept()
-                        _, susp = self._sleep_for_step(stop_event, hold_s, macro, hwnd, backend, held, log)
-                        expected_ts += hold_s + susp
-                finally:
-                    held.release_key(vk, log)
-                pc += 1
-                continue
-
-            if t == "key_combo":
-                # Deduplicate VKs while preserving order so duplicate keys are pressed/released once
-                vks: list[int] = []
-                seen_vks: set[int] = set()
-                for k in p["keys"]:
-                    vk = vk_from_name(k)
-                    if vk not in seen_vks:
-                        seen_vks.add(vk)
-                        vks.append(vk)
-                pressed: list[int] = []
-                try:
-                    for vk in vks:
-                        if stop_event.is_set() or not backend.is_window(hwnd):
-                            break
-                        if _dispatch_with_pause_retry(lambda k=vk: backend.key_down(hwnd, k)):
-                            held.add_key(vk)
-                            pressed.append(vk)
-                    hold_s = self._compute_wait_sec(p["hold_ms"], 0, speed)
-                    if hold_s > 0 and not stop_event.is_set():
-                        _mark_slept()
-                        _, susp = self._sleep_for_step(stop_event, hold_s, macro, hwnd, backend, held, log)
-                        expected_ts += hold_s + susp
-                finally:
-                    for vk in reversed(pressed):
-                        held.release_key(vk, log)
-                pc += 1
-                continue
-
-            if t == "type_text":
-                interval_ms = max(0, int(round(p["interval_ms"] / max(0.5, speed))))
-                if interval_ms > 0 and len(p["text"]) > 1:
-                    _mark_slept()
-                if macro.delivery_mode == "foreground":
-                    units = utf16_code_units(p["text"])
-                    delay_s = max(0.0, float(interval_ms) / 1000.0)
-                    pair_fn = getattr(backend, "send_surrogate_pair", None)
-                    idx = 0
-                    while idx < len(units) and not stop_event.is_set():
-                        unit = units[idx]
-                        is_surrogate = (
-                            0xD800 <= unit <= 0xDBFF
-                            and idx + 1 < len(units)
-                            and 0xDC00 <= units[idx + 1] <= 0xDFFF
-                        )
-                        if is_surrogate:
-                            hi, lo = unit, units[idx + 1]
-                            if callable(pair_fn):
-                                if not _dispatch_with_pause_retry(lambda h_=hi, l_=lo: pair_fn(hwnd, h_, l_)):
-                                    break
-                            else:
-                                if not _dispatch_with_pause_retry(lambda h_=hi: backend.send_char(hwnd, h_)):
-                                    break
-                                if not _dispatch_with_pause_retry(lambda l_=lo: backend.send_char(hwnd, l_)):
-                                    break
-                            idx += 2
-                        else:
-                            if not _dispatch_with_pause_retry(lambda u=unit: backend.send_char(hwnd, u)):
-                                break
-                            idx += 1
-                        if delay_s > 0 and idx < len(units):
-                            stopped, susp = self._sleep_for_step(stop_event, delay_s, macro, hwnd, backend, held, log)
-                            expected_ts += delay_s + susp
-                            if stopped:
-                                break
-                else:
-                    backend.type_text(
-                        hwnd,
-                        p["text"],
-                        interval_ms=interval_ms,
-                        wait_fn=lambda sec: self._sleep(stop_event, sec),
-                    )
-                pc += 1
-                continue
-
-            if t in ("mouse_move", "mouse_down", "mouse_up", "mouse_click", "mouse_wheel"):
-                pt = backend.resolve_point(
-                    hwnd,
-                    x=p["x"],
-                    y=p["y"],
-                    rx=p["rx"],
-                    ry=p["ry"],
-                    coord_mode=coord_mode,
+            if run.log:
+                run.log.debug(
+                    "macro=%s hwnd=%s loop=%s step=%s type=%s params=%s", macro.id, hwnd, loop_idx, pc, step.type, step.params
                 )
-                if pt is None:
-                    if log:
-                        log.debug("macro=%s hwnd=%s skip=%s reason=zero_client_rect", macro.id, hwnd, t)
-                    pc += 1
-                    continue
-                cx, cy = pt
+            handler = handlers.get(step.type)
+            pc = handler(run, pc, step) if handler is not None else pc + 1
+        return run.slept_any
 
-                if t == "mouse_move":
-                    _dispatch_with_pause_retry(lambda x_=cx, y_=cy: backend.mouse_move(hwnd, x_, y_))
-                elif t == "mouse_down":
-                    btn = p["button"]
-                    if isinstance(backend, ForegroundInput):
-                        # Avoid 6px hover-glide jerk if another mouse button (e.g. RMB/drag) is already held
-                        down_ok = _dispatch_with_pause_retry(
-                            lambda b_=btn, x_=cx, y_=cy: backend.mouse_down(
-                                hwnd, b_, x_, y_, glide=(not held.has_buttons()), stop_event=stop_event
-                            )
-                        )
-                    else:
-                        down_ok = _dispatch_with_pause_retry(
-                            lambda b_=btn, x_=cx, y_=cy: backend.mouse_down(hwnd, b_, x_, y_)
-                        )
-                    if down_ok:
-                        held.add_button(btn, cx, cy)
-                elif t == "mouse_up":
-                    btn = p["button"]
-                    if not held.release_button(btn, cx, cy, log):
-                        backend.mouse_up(hwnd, btn, cx, cy)
-                elif t == "mouse_wheel":
-                    _dispatch_with_pause_retry(
-                        lambda d_=p["delta"], x_=cx, y_=cy: backend.mouse_wheel(hwnd, d_, x_, y_)
+    def _step_handlers(self) -> dict:
+        """Step type -> handler(run, pc, step) returning the next step index."""
+        mouse = self._step_mouse
+        return {
+            "loop_start": self._step_loop_start,
+            "loop_end": self._step_loop_end,
+            "wait": self._step_wait,
+            "key_down": self._step_key_down,
+            "key_up": self._step_key_up,
+            "key_tap": self._step_key_tap,
+            "key_combo": self._step_key_combo,
+            "type_text": self._step_type_text,
+            "mouse_move": mouse,
+            "mouse_down": mouse,
+            "mouse_up": mouse,
+            "mouse_click": mouse,
+            "mouse_wheel": mouse,
+        }
+
+    def _step_loop_start(self, run: _StepRun, pc: int, step) -> int:
+        count = int(step.params["count"])
+        if count == 0:
+            return run.jump_map[pc] + 1
+        run.loop_counters[pc] = count
+        run.loop_slept[pc] = False
+        return pc + 1
+
+    def _step_loop_end(self, run: _StepRun, pc: int, step) -> int:
+        start_pc = run.jump_map[pc]
+        rem = run.loop_counters.get(start_pc, 1) - 1
+        if rem <= 0:
+            run.loop_counters.pop(start_pc, None)
+            run.loop_slept.pop(start_pc, None)
+            return pc + 1
+        # Guard zero-delay inner loops from spinning CPU / flooding queues (L4)
+        if not run.loop_slept.get(start_pc, False):
+            run.slept_any = True
+            self._sleep(run.stop_event, self.min_infinite_loop_ms / 1000.0)
+            run.expected_ts = self._clock()
+        run.loop_counters[start_pc] = rem
+        run.loop_slept[start_pc] = False
+        return start_pc + 1
+
+    def _step_wait(self, run: _StepRun, pc: int, step) -> int:
+        p = step.params
+        wait_s = self._compute_wait_sec(p["ms"], p["jitter_ms"], run.speed)
+        if wait_s <= 0:
+            return pc + 1
+        run.mark_slept()
+        if run.held.has_any():
+            # Hold wait: preserve full requested duration (pause-aware, no catch-up trim)
+            run.sleep(wait_s)
+            return pc + 1
+        # Idle wait: absorb normal step overhead (glide/SendInput) up to 1 frame (16ms),
+        # never shrinking below 50% of requested wait and dropping excess debt after stalls.
+        adj_wait = wait_s
+        if run.macro.delivery_mode == "foreground":
+            debt = max(0.0, self._clock() - run.expected_ts)
+            if debt >= 0.0005:
+                catchup = min(debt, _MAX_CATCHUP_SEC, wait_s * 0.5)
+                adj_wait = max(0.0, wait_s - catchup)
+        if adj_wait > 0:
+            self._sleep_for_step(run.stop_event, adj_wait, run.macro, run.hwnd, run.backend, run.held, run.log)
+        run.expected_ts = self._clock()
+        return pc + 1
+
+    def _step_key_down(self, run: _StepRun, pc: int, step) -> int:
+        vk = vk_from_name(step.params["key"])
+        if run.dispatch(lambda: run.backend.key_down(run.hwnd, vk)):
+            run.held.add_key(vk)
+        return pc + 1
+
+    def _step_key_up(self, run: _StepRun, pc: int, step) -> int:
+        vk = vk_from_name(step.params["key"])
+        if not run.held.release_key(vk, run.log):
+            run.backend.key_up(run.hwnd, vk)
+        return pc + 1
+
+    def _step_key_tap(self, run: _StepRun, pc: int, step) -> int:
+        vk = vk_from_name(step.params["key"])
+        if run.dispatch(lambda: run.backend.key_down(run.hwnd, vk)):
+            run.held.add_key(vk)
+        try:
+            run.hold(self._compute_wait_sec(step.params["hold_ms"], 0, run.speed))
+        finally:
+            run.held.release_key(vk, run.log)
+        return pc + 1
+
+    def _step_key_combo(self, run: _StepRun, pc: int, step) -> int:
+        # Deduplicate VKs while preserving order so duplicate keys are pressed/released once
+        vks: list[int] = []
+        for k in step.params["keys"]:
+            vk = vk_from_name(k)
+            if vk not in vks:
+                vks.append(vk)
+        pressed: list[int] = []
+        try:
+            for vk in vks:
+                if run.stop_event.is_set() or not run.backend.is_window(run.hwnd):
+                    break
+                if run.dispatch(lambda k=vk: run.backend.key_down(run.hwnd, k)):
+                    run.held.add_key(vk)
+                    pressed.append(vk)
+            run.hold(self._compute_wait_sec(step.params["hold_ms"], 0, run.speed))
+        finally:
+            for vk in reversed(pressed):
+                run.held.release_key(vk, run.log)
+        return pc + 1
+
+    def _step_type_text(self, run: _StepRun, pc: int, step) -> int:
+        p = step.params
+        interval_ms = max(0, int(round(p["interval_ms"] / max(0.5, run.speed))))
+        if interval_ms > 0 and len(p["text"]) > 1:
+            run.mark_slept()
+        if run.macro.delivery_mode == "foreground":
+            self._type_text_foreground(run, p["text"], interval_ms)
+        else:
+            run.backend.type_text(
+                run.hwnd,
+                p["text"],
+                interval_ms=interval_ms,
+                wait_fn=lambda sec: self._sleep(run.stop_event, sec),
+            )
+        return pc + 1
+
+    def _type_text_foreground(self, run: _StepRun, text: str, interval_ms: int) -> None:
+        """Send `text` one UTF-16 unit (or surrogate pair) at a time, pause-aware, `interval_ms` apart."""
+        backend, hwnd = run.backend, run.hwnd
+        units = utf16_code_units(text)
+        delay_s = max(0.0, float(interval_ms) / 1000.0)
+        pair_fn = getattr(backend, "send_surrogate_pair", None)
+        idx = 0
+        while idx < len(units) and not run.stop_event.is_set():
+            unit = units[idx]
+            if 0xD800 <= unit <= 0xDBFF and idx + 1 < len(units) and 0xDC00 <= units[idx + 1] <= 0xDFFF:
+                hi, lo = unit, units[idx + 1]
+                if callable(pair_fn):
+                    sent = run.dispatch(lambda h_=hi, l_=lo: pair_fn(hwnd, h_, l_))
+                else:
+                    sent = run.dispatch(lambda h_=hi: backend.send_char(hwnd, h_)) and run.dispatch(
+                        lambda l_=lo: backend.send_char(hwnd, l_)
                     )
-                elif t == "mouse_click":
-                    btn = p["button"]
-                    clicks = int(p["clicks"])
-                    hold_s = self._compute_wait_sec(p["hold_ms"], 0, speed)
-                    for c_idx in range(clicks):
-                        if stop_event.is_set() or not backend.is_window(hwnd):
-                            break
-                        if isinstance(backend, ForegroundInput):
-                            # Glide on click 1 so Roblox registers hover; skip if another button is already held
-                            down_ok = _dispatch_with_pause_retry(
-                                lambda b_=btn, x_=cx, y_=cy, ci=c_idx: backend.mouse_down(
-                                    hwnd,
-                                    b_,
-                                    x_,
-                                    y_,
-                                    glide=(ci == 0 and not held.has_buttons()),
-                                    stop_event=stop_event,
-                                )
-                            )
-                        else:
-                            down_ok = _dispatch_with_pause_retry(
-                                lambda b_=btn, x_=cx, y_=cy: backend.mouse_down(hwnd, b_, x_, y_)
-                            )
-                        if down_ok:
-                            held.add_button(btn, cx, cy)
-                        try:
-                            if hold_s > 0 and not stop_event.is_set():
-                                _mark_slept()
-                                _, susp = self._sleep_for_step(stop_event, hold_s, macro, hwnd, backend, held, log)
-                                expected_ts += hold_s + susp
-                        finally:
-                            held.release_button(btn, cx, cy, log)
-                        if c_idx + 1 < clicks and not stop_event.is_set():
-                            gap_s = self._compute_wait_sec(35, 0, speed)
-                            if gap_s > 0:
-                                _mark_slept()
-                                _, susp = self._sleep_for_step(stop_event, gap_s, macro, hwnd, backend, held, log)
-                                expected_ts += gap_s + susp
-                pc += 1
-                continue
+                idx += 2
+            else:
+                sent = run.dispatch(lambda u=unit: backend.send_char(hwnd, u))
+                idx += 1
+            if not sent:
+                break
+            if delay_s > 0 and idx < len(units) and run.sleep(delay_s):
+                break
 
-            pc += 1
+    def _step_mouse(self, run: _StepRun, pc: int, step) -> int:
+        t, p = step.type, step.params
+        backend, hwnd, held = run.backend, run.hwnd, run.held
+        pt = backend.resolve_point(hwnd, x=p["x"], y=p["y"], rx=p["rx"], ry=p["ry"], coord_mode=run.coord_mode)
+        if pt is None:
+            if run.log:
+                run.log.debug("macro=%s hwnd=%s skip=%s reason=zero_client_rect", run.macro.id, hwnd, t)
+            return pc + 1
+        cx, cy = pt
+        if t == "mouse_move":
+            run.dispatch(lambda: backend.mouse_move(hwnd, cx, cy))
+        elif t == "mouse_down":
+            if self._press_button(run, p["button"], cx, cy, first_click=True):
+                held.add_button(p["button"], cx, cy)
+        elif t == "mouse_up":
+            if not held.release_button(p["button"], cx, cy, run.log):
+                backend.mouse_up(hwnd, p["button"], cx, cy)
+        elif t == "mouse_wheel":
+            delta = p["delta"]
+            run.dispatch(lambda: backend.mouse_wheel(hwnd, delta, cx, cy))
+        elif t == "mouse_click":
+            self._mouse_click(run, p, cx, cy)
+        return pc + 1
 
-        return slept_any
+    def _press_button(self, run: _StepRun, btn: str, cx: int, cy: int, first_click: bool) -> bool:
+        backend, hwnd, held = run.backend, run.hwnd, run.held
+        if isinstance(backend, ForegroundInput):
+            # Glide on the first press so Roblox registers hover; skip it if another button is already
+            # held (avoids a 6px hover-glide jerk during e.g. an RMB drag).
+            return run.dispatch(
+                lambda: backend.mouse_down(
+                    hwnd, btn, cx, cy, glide=(first_click and not held.has_buttons()), stop_event=run.stop_event
+                )
+            )
+        return run.dispatch(lambda: backend.mouse_down(hwnd, btn, cx, cy))
+
+    def _mouse_click(self, run: _StepRun, p: dict, cx: int, cy: int) -> None:
+        btn = p["button"]
+        clicks = int(p["clicks"])
+        hold_s = self._compute_wait_sec(p["hold_ms"], 0, run.speed)
+        for c_idx in range(clicks):
+            if run.stop_event.is_set() or not run.backend.is_window(run.hwnd):
+                break
+            if self._press_button(run, btn, cx, cy, first_click=(c_idx == 0)):
+                run.held.add_button(btn, cx, cy)
+            try:
+                run.hold(hold_s)
+            finally:
+                run.held.release_button(btn, cx, cy, run.log)
+            if c_idx + 1 < clicks and not run.stop_event.is_set():
+                gap_s = self._compute_wait_sec(35, 0, run.speed)
+                if gap_s > 0:
+                    run.mark_slept()
+                    run.sleep(gap_s)

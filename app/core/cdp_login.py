@@ -2,6 +2,7 @@
 
 import base64
 import json
+import logging
 import os
 import secrets
 import shutil
@@ -19,6 +20,44 @@ if sys.platform == "win32":
     import winreg
 
 from app.core.roblox_api import RobloxAPI
+
+logger = logging.getLogger(__name__)
+
+# For the browser's DevTools endpoints on 127.0.0.1 only. urllib's default opener sends even
+# loopback requests through a system or HTTP_PROXY proxy (it has no automatic localhost bypass),
+# which can't reach our browser, so login would time out on PCs that use a proxy.
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+_VERIFY_MAX_ATTEMPTS = 5  # per cookie value
+_VERIFY_RETRY_DELAY = 2.0  # seconds between attempts
+_PROFILE_PREFIX = "rbx_login_"
+
+
+def cleanup_stale_login_profiles(max_age_sec: float = 600.0, tmp_root: str | None = None) -> int:
+    """Delete temporary login browser profiles left behind by a crash or a killed app.
+
+    Only folders named rbx_login_* that are older than `max_age_sec` are touched, so a login
+    in progress (in this or another instance) is never affected. Best effort; returns the count.
+    """
+    root = tmp_root or tempfile.gettempdir()
+    removed = 0
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return 0
+    now = time.time()
+    for name in names:
+        if not name.startswith(_PROFILE_PREFIX):
+            continue
+        path = os.path.join(root, name)
+        try:
+            if not os.path.isdir(path) or os.path.islink(path) or now - os.path.getmtime(path) < max_age_sec:
+                continue
+            shutil.rmtree(path)
+            removed += 1
+        except OSError:
+            pass
+    return removed
 
 
 class _MiniCDPWebSocket:
@@ -142,11 +181,11 @@ class _MiniCDPWebSocket:
     def close(self):
         try:
             self._send_frame(0x8, b"")
-        except Exception:
+        except Exception:  # socket may already be gone
             pass
         try:
             self.sock.close()
-        except Exception:
+        except Exception:  # already closed
             pass
 
 
@@ -203,9 +242,71 @@ class BrowserLoginHelper:
             return s.getsockname()[1]
 
     @staticmethod
+    def _local_ws_url(url: str, port: int) -> str:
+        """Return `url` only if it is the DevTools socket of *our* browser (ws://, loopback, our port).
+
+        The port is found by bind-then-release, so another local program could grab it before the
+        browser starts and answer /json/list with its own URLs; never connect anywhere else.
+        """
+        try:
+            parts = urllib.parse.urlsplit(url or "")
+            host, url_port = (parts.hostname or "").lower(), parts.port
+        except ValueError:
+            host, url_port, parts = "", None, None
+        if parts is None or parts.scheme != "ws" or host not in ("127.0.0.1", "localhost") or url_port != port:
+            raise ConnectionError("Refusing a DevTools address that is not this login browser.")
+        return url
+
+    @staticmethod
+    def _browser_command(exe_path: str, browser_name: str, temp_dir: str, port: int) -> list:
+        private_flag = "--inprivate" if "edge" in browser_name.lower() else "--incognito"
+        # No --remote-allow-origins: our client sends no Origin header, so the browser's default
+        # origin check (which blocks web pages from reaching the debug port) can stay on.
+        return [
+            exe_path,
+            private_flag,
+            f"--user-data-dir={temp_dir}",
+            f"--remote-debugging-port={port}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-extensions",
+            "--disable-sync",
+            "--new-window",
+            "--window-size=680,760",
+            "https://www.roblox.com/login",
+        ]
+
+    @staticmethod
+    def _page_ws_urls(targets, port: int) -> list:
+        """(url, page_url) for page targets whose DevTools socket belongs to our browser."""
+        out = []
+        for t in targets or []:
+            if t.get("type") != "page" or not t.get("webSocketDebuggerUrl"):
+                continue
+            try:
+                out.append((BrowserLoginHelper._local_ws_url(t["webSocketDebuggerUrl"], port), str(t.get("url", ""))))
+            except ConnectionError:
+                pass
+        return out
+
+    @staticmethod
+    def _switch_to_page_ws(ws, port: int):
+        """Close `ws` and connect to the first page target of our browser.
+
+        Returns the new socket, or None (with `ws` left open) when there is no page target.
+        Network and connection errors propagate to the caller.
+        """
+        targets = BrowserLoginHelper._http_get_json(f"http://127.0.0.1:{port}/json/list", timeout=1.0)
+        page_targets = BrowserLoginHelper._page_ws_urls(targets, port)
+        if not page_targets:
+            return None
+        ws.close()
+        return _MiniCDPWebSocket(page_targets[0][0], timeout=5.0)
+
+    @staticmethod
     def _http_get_json(url: str, timeout: float = 1.5):
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _LOCAL_OPENER.open(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8", errors="replace"))
 
     @staticmethod
@@ -214,204 +315,239 @@ class BrowserLoginHelper:
         if not exe_path:
             raise RuntimeError("No supported browser found (Microsoft Edge, Google Chrome, or Brave required).")
 
+        cleanup_stale_login_profiles()
         port = BrowserLoginHelper._pick_free_port()
-        temp_dir = tempfile.mkdtemp(prefix="rbx_login_")
-        proc = None
-        ws = None
-        use_browser_ws = True
-
-        def notify(msg: str):
-            if on_status:
-                try:
-                    on_status(msg)
-                except Exception:
-                    pass
-
+        session = _LoginSession(browser_name, port, tempfile.mkdtemp(prefix=_PROFILE_PREFIX), on_status)
         try:
-            private_flag = "--inprivate" if "edge" in browser_name.lower() else "--incognito"
-            private_label = "InPrivate" if private_flag == "--inprivate" else "Incognito"
-            notify(f"Opening Roblox login ({browser_name} {private_label})...")
-            cmd = [
-                exe_path,
-                private_flag,
-                f"--user-data-dir={temp_dir}",
-                f"--remote-debugging-port={port}",
-                "--remote-allow-origins=*",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--disable-extensions",
-                "--disable-sync",
-                "--new-window",
-                "--window-size=680,760",
-                "https://www.roblox.com/login",
-            ]
-            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-            # Wait for browser CDP endpoint to come online.
-            # Prefer a page-level WebSocket first because Incognito/InPrivate tabs live in
-            # a separate browserContextId where page Network.getAllCookies works directly.
-            ws_url = ""
-            browser_ws_url = ""
-            start_deadline = time.time() + 15.0
-            while time.time() < start_deadline and not cancel_event.is_set():
-                if proc.poll() is not None:
-                    raise RuntimeError("Browser closed before login could start.")
-                try:
-                    ver = BrowserLoginHelper._http_get_json(f"http://127.0.0.1:{port}/json/version", timeout=1.0)
-                    if ver.get("webSocketDebuggerUrl"):
-                        browser_ws_url = ver["webSocketDebuggerUrl"]
-                except Exception:
-                    pass
-                try:
-                    targets = BrowserLoginHelper._http_get_json(f"http://127.0.0.1:{port}/json/list", timeout=1.0)
-                    page_targets = [
-                        t for t in (targets or [])
-                        if t.get("type") == "page" and t.get("webSocketDebuggerUrl")
-                    ]
-                    if page_targets:
-                        picked = next(
-                            (t for t in page_targets if "roblox.com" in str(t.get("url", "")).lower()),
-                            page_targets[0],
-                        )
-                        ws_url = picked["webSocketDebuggerUrl"]
-                        use_browser_ws = False
-                        break
-                except Exception:
-                    pass
-                if browser_ws_url and (start_deadline - time.time()) < 10.0:
-                    ws_url = browser_ws_url
-                    use_browser_ws = True
-                    break
-                time.sleep(0.3)
-
-            if cancel_event.is_set():
-                raise RuntimeError("Login cancelled.")
-            if not ws_url:
-                raise RuntimeError(f"Could not connect to {browser_name} login session.")
-
-            ws = _MiniCDPWebSocket(ws_url, timeout=5.0)
-            notify(f"Sign in to Roblox in {browser_name} {private_label} (Password / 2FA / Quick Login)...")
-
-            deadline = time.time() + timeout_sec
-            last_cookie_tried = ""
-
-            while time.time() < deadline and not cancel_event.is_set():
-                if proc.poll() is not None:
-                    raise RuntimeError("Login window was closed before completing sign-in.")
-
-                cookies = []
-                try:
-                    if use_browser_ws:
-                        # Query default context + all Incognito/InPrivate browser contexts
-                        ctx_ids = [None]
-                        try:
-                            ctxs = ws.call("Target.getBrowserContexts", timeout=2.0)
-                            for cid in (ctxs.get("browserContextIds") or []):
-                                if cid:
-                                    ctx_ids.append(cid)
-                        except Exception:
-                            pass
-                        for cid in ctx_ids:
-                            params = {"browserContextId": cid} if cid else {}
-                            try:
-                                res = ws.call("Storage.getCookies", params=params, timeout=2.5)
-                                cookies.extend(res.get("cookies") or [])
-                            except Exception:
-                                pass
-                    else:
-                        res = ws.call("Network.getAllCookies", timeout=3.0)
-                        cookies = res.get("cookies") or []
-                except (EOFError, ConnectionError, OSError):
-                    # Page tab may have navigated/reloaded or closed; check if browser is still alive
-                    if proc.poll() is not None:
-                        raise RuntimeError("Login window was closed before completing sign-in.")
-                    reconnected = False
-                    try:
-                        targets = BrowserLoginHelper._http_get_json(f"http://127.0.0.1:{port}/json/list", timeout=1.0)
-                        page_targets = [
-                            t for t in (targets or [])
-                            if t.get("type") == "page" and t.get("webSocketDebuggerUrl")
-                        ]
-                        if page_targets:
-                            ws.close()
-                            ws = _MiniCDPWebSocket(page_targets[0]["webSocketDebuggerUrl"], timeout=5.0)
-                            use_browser_ws = False
-                            reconnected = True
-                    except Exception:
-                        pass
-                    if not reconnected:
-                        raise RuntimeError("Login window was closed before completing sign-in.")
-                except Exception:
-                    if use_browser_ws:
-                        try:
-                            targets = BrowserLoginHelper._http_get_json(f"http://127.0.0.1:{port}/json/list", timeout=1.0)
-                            for t in targets or []:
-                                if t.get("type") == "page" and t.get("webSocketDebuggerUrl"):
-                                    ws.close()
-                                    ws = _MiniCDPWebSocket(t["webSocketDebuggerUrl"], timeout=5.0)
-                                    use_browser_ws = False
-                                    break
-                        except Exception:
-                            pass
-
-                for c in cookies:
-                    if c.get("name") == ".ROBLOSECURITY" and "roblox.com" in str(c.get("domain", "")).lower():
-                        val = str(c.get("value") or "").strip()
-                        if len(val) > 40 and val != last_cookie_tried:
-                            last_cookie_tried = val
-                            notify("Login detected! Verifying Roblox account...")
-                            try:
-                                info = RobloxAPI.get_authenticated_user(val)
-                                try:
-                                    if use_browser_ws:
-                                        ws.call("Browser.close", timeout=1.5)
-                                    elif browser_ws_url:
-                                        bws = _MiniCDPWebSocket(browser_ws_url, timeout=2.0)
-                                        try:
-                                            bws.call("Browser.close", timeout=1.5)
-                                        finally:
-                                            bws.close()
-                                except Exception:
-                                    pass
-                                return {
-                                    "cookie": val,
-                                    "username": info.get("name", "Unknown"),
-                                    "user_id": str(info.get("id", "")),
-                                }
-                            except Exception:
-                                # Cookie might not be fully active yet; keep polling
-                                pass
-
-                time.sleep(0.8)
-
-            if cancel_event.is_set():
-                raise RuntimeError("Login cancelled.")
-            raise RuntimeError("Login timed out. Please try again.")
+            session.open_browser(exe_path)
+            session.connect(cancel_event)
+            return session.wait_for_login(cancel_event, timeout_sec)
         finally:
-            if ws is not None:
+            session.cleanup()
+
+
+class _LoginSession:
+    """One browser sign-in for `BrowserLoginHelper.login_and_get_cookie`.
+
+    Holds the browser process, its DevTools socket and the cookie-verify retries; `cleanup()`
+    closes the window and wipes the temporary profile.
+    """
+
+    def __init__(self, browser_name: str, port: int, temp_dir: str, on_status=None):
+        self.browser_name = browser_name
+        self.private_label = ""
+        self.port = port
+        self.temp_dir = temp_dir
+        self.on_status = on_status
+        self.proc = None
+        self.ws = None
+        # True while on the browser-level socket (reads every context); False once on a page socket.
+        self.use_browser_ws = True
+        self.browser_ws_url = ""
+        # A new cookie may not be active yet, or the check may hit a network blip / HTTP 429:
+        # retry the same value a few times before giving up on it.
+        self.verify_attempts: dict[str, int] = {}
+        self.next_verify_at = 0.0
+        self.last_verify_error = ""
+
+    def notify(self, msg: str) -> None:
+        if self.on_status:
+            try:
+                self.on_status(msg)
+            except Exception:
+                # The login itself goes on; the trace shows why the dialog stopped updating.
+                logger.warning("Login status callback failed", exc_info=True)
+
+    def open_browser(self, exe_path: str) -> None:
+        self.private_label = "InPrivate" if "edge" in self.browser_name.lower() else "Incognito"
+        self.notify(f"Opening Roblox login ({self.browser_name} {self.private_label})...")
+        cmd = BrowserLoginHelper._browser_command(exe_path, self.browser_name, self.temp_dir, self.port)
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def connect(self, cancel_event: threading.Event) -> None:
+        ws_url = self._wait_for_devtools(cancel_event)
+        if cancel_event.is_set():
+            raise RuntimeError("Login cancelled.")
+        if not ws_url:
+            raise RuntimeError(f"Could not connect to {self.browser_name} login session.")
+        self.ws = _MiniCDPWebSocket(ws_url, timeout=5.0)
+        self.notify(f"Sign in to Roblox in {self.browser_name} {self.private_label} (Password / 2FA / Quick Login)...")
+
+    def _wait_for_devtools(self, cancel_event: threading.Event) -> str:
+        """Wait for the browser's DevTools endpoint; returns the socket URL to use ("" on timeout or cancel).
+
+        Prefers a page-level WebSocket because Incognito/InPrivate tabs live in a separate
+        browserContextId where page Network.getAllCookies works directly.
+        """
+        port = self.port
+        start_deadline = time.time() + 15.0
+        while time.time() < start_deadline and not cancel_event.is_set():
+            if self.proc.poll() is not None:
+                raise RuntimeError("Browser closed before login could start.")
+            try:
+                ver = BrowserLoginHelper._http_get_json(f"http://127.0.0.1:{port}/json/version", timeout=1.0)
+                if ver.get("webSocketDebuggerUrl"):
+                    self.browser_ws_url = BrowserLoginHelper._local_ws_url(ver["webSocketDebuggerUrl"], port)
+            except Exception:  # DevTools not up yet: poll again
+                pass
+            try:
+                targets = BrowserLoginHelper._http_get_json(f"http://127.0.0.1:{port}/json/list", timeout=1.0)
+                page_targets = BrowserLoginHelper._page_ws_urls(targets, port)
+                if page_targets:
+                    picked = next(
+                        (t for t in page_targets if "roblox.com" in t[1].lower()),
+                        page_targets[0],
+                    )
+                    self.use_browser_ws = False
+                    return picked[0]
+            except Exception:  # DevTools not up yet: poll again
+                pass
+            if self.browser_ws_url and (start_deadline - time.time()) < 10.0:
+                self.use_browser_ws = True
+                return self.browser_ws_url
+            time.sleep(0.3)
+        return ""
+
+    def wait_for_login(self, cancel_event: threading.Event, timeout_sec: float) -> dict:
+        """Poll the browser's cookies until a `.ROBLOSECURITY` verifies; returns cookie, username, user_id."""
+        deadline = time.time() + timeout_sec
+        while time.time() < deadline and not cancel_event.is_set():
+            if self.proc.poll() is not None:
+                raise RuntimeError("Login window was closed before completing sign-in.")
+            result = self._try_cookies(self._read_cookies())
+            if result is not None:
+                return result
+            time.sleep(0.8)
+
+        if cancel_event.is_set():
+            raise RuntimeError("Login cancelled.")
+        if self.last_verify_error:
+            raise RuntimeError(
+                f"Login timed out: signed in, but the Roblox account could not be verified ({self.last_verify_error}). "
+                "Please try again."
+            )
+        raise RuntimeError("Login timed out. Please try again.")
+
+    def _read_cookies(self) -> list:
+        """Every cookie the browser has now; moves to a page socket when the current one is gone."""
+        if self.use_browser_ws:
+            return self._read_cookies_from_browser_socket()
+        try:
+            res = self.ws.call("Network.getAllCookies", timeout=3.0)
+            return res.get("cookies") or []
+        except (EOFError, ConnectionError, OSError):
+            # Page tab may have navigated/reloaded or closed; check if browser is still alive
+            if self.proc.poll() is not None:
+                raise RuntimeError("Login window was closed before completing sign-in.")
+            if not self._switch_to_page_socket():
+                raise RuntimeError("Login window was closed before completing sign-in.")
+            return []
+        except Exception:
+            return []  # e.g. an error reply from the page: no cookies this time, the next poll retries
+
+    def _read_cookies_from_browser_socket(self) -> list:
+        """Cookies of the default context and every Incognito/InPrivate context.
+
+        Every call here handles its own errors, so this never raises (a lost socket shows up as
+        no cookies, and the login wait times out or notices the browser closing).
+        """
+        cookies = []
+        for cid in self._browser_context_ids():
+            params = {"browserContextId": cid} if cid else {}
+            try:
+                res = self.ws.call("Storage.getCookies", params=params, timeout=2.5)
+                cookies.extend(res.get("cookies") or [])
+            except Exception:  # this context may have closed meanwhile: read the others
+                pass
+        return cookies
+
+    def _browser_context_ids(self) -> list:
+        """[None (default context)] plus every browser context id the browser reports."""
+        ctx_ids = [None]
+        try:
+            ctxs = self.ws.call("Target.getBrowserContexts", timeout=2.0)
+            for cid in (ctxs.get("browserContextIds") or []):
+                if cid:
+                    ctx_ids.append(cid)
+        except Exception:  # older browsers lack this call: read the default context only (polled, so no log)
+            pass
+        return ctx_ids
+
+    def _switch_to_page_socket(self) -> bool:
+        """Move to a page-level socket of our browser; True if it did (errors count as not moved)."""
+        try:
+            new_ws = BrowserLoginHelper._switch_to_page_ws(self.ws, self.port)
+            if new_ws is not None:
+                self.ws = new_ws
+                self.use_browser_ws = False
+                return True
+        except Exception:  # counts as not moved (see docstring)
+            pass
+        return False
+
+    def _try_cookies(self, cookies: list) -> dict | None:
+        """Verify each new `.ROBLOSECURITY` value (with retries); the account details once one works."""
+        for c in cookies:
+            if c.get("name") == ".ROBLOSECURITY" and "roblox.com" in str(c.get("domain", "")).lower():
+                val = str(c.get("value") or "").strip()
+                attempts = self.verify_attempts.get(val, 0)
+                if len(val) > 40 and attempts < _VERIFY_MAX_ATTEMPTS and time.time() >= self.next_verify_at:
+                    self.verify_attempts[val] = attempts + 1
+                    self.notify("Login detected! Verifying Roblox account...")
+                    try:
+                        info = RobloxAPI.get_authenticated_user(val)
+                        self._close_browser_window()
+                        return {
+                            "cookie": val,
+                            "username": info.get("name", "Unknown"),
+                            "user_id": str(info.get("id", "")),
+                        }
+                    except Exception as e:
+                        # Cookie might not be fully active yet; retry it after a pause
+                        self.last_verify_error = str(e)[:120]
+                        self.next_verify_at = time.time() + _VERIFY_RETRY_DELAY
+        return None
+
+    def _close_browser_window(self) -> None:
+        """Ask the browser to close (best effort) once the sign-in is verified."""
+        try:
+            if self.use_browser_ws:
+                self.ws.call("Browser.close", timeout=1.5)
+            elif self.browser_ws_url:
+                bws = _MiniCDPWebSocket(self.browser_ws_url, timeout=2.0)
                 try:
-                    if use_browser_ws:
-                        ws.call("Browser.close", timeout=1.0)
-                except Exception:
-                    pass
-                ws.close()
-            if proc is not None and proc.poll() is None:
+                    bws.call("Browser.close", timeout=1.5)
+                finally:
+                    bws.close()
+        except Exception:  # best effort: cleanup() ends the process anyway
+            pass
+
+    def cleanup(self) -> None:
+        """Close the socket and the browser, then delete the temporary profile."""
+        if self.ws is not None:
+            try:
+                if self.use_browser_ws:
+                    self.ws.call("Browser.close", timeout=1.0)
+            except Exception:  # best effort: the process is ended below
+                pass
+            self.ws.close()
+        proc = self.proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.wait(timeout=2.0)
+            except Exception:
                 try:
+                    proc.terminate()
                     proc.wait(timeout=2.0)
                 except Exception:
                     try:
-                        proc.terminate()
-                        proc.wait(timeout=2.0)
-                    except Exception:
-                        try:
-                            proc.kill()
-                        except Exception:
-                            pass
-            for _ in range(6):
-                try:
-                    shutil.rmtree(temp_dir)
-                    break
-                except OSError:
-                    time.sleep(0.25)
-            shutil.rmtree(temp_dir, ignore_errors=True)
-
+                        proc.kill()
+                    except Exception:  # process already gone
+                        pass
+        for _ in range(6):
+            try:
+                shutil.rmtree(self.temp_dir)
+                break
+            except OSError:
+                time.sleep(0.25)
+        shutil.rmtree(self.temp_dir, ignore_errors=True)

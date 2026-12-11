@@ -128,68 +128,18 @@ def launch_single_account(
 
     # 1) Auto-Close Duplicate Instance
     if cfg["auto_close_dup"]:
-        existing_pids = app.win_utils.find_roblox_pids_for_account(
-            tracked_pids=acc.get("_pids") or [],
-            tracker_id=acc.get("_tracker_id") or "",
-            user_id=uid,
-        )
-        if existing_pids:
-            closed = app.win_utils.close_roblox_pids_graceful(existing_pids)
-            if closed:
-                acc["_pids"] = []
-                app._append_log(f"{log_prefix}Closed previous instance for {uname} (PID: {', '.join(map(str, closed))})")
+        _close_duplicate_instance(app, acc, uname, uid, log_prefix)
 
     # 2) Public Server Selection (Watcher Smallest Server or Auto-Shuffle)
     shuffle_note = ""
     if force_smallest_server and not follow_user_id and not override_job_id:
-        try:
-            parsed = RobloxAPI.parse_target(target)
-            if parsed.get("type") == "place":
-                cookie = acc.get("cookie", "") or (app._get_any_cookie() if hasattr(app, "_get_any_cookie") else "")
-                picked_job, srv = RobloxAPI.pick_server_job_id(
-                    parsed["place_id"],
-                    cookie=cookie,
-                    exact_smallest=True,
-                    exclude_ids=smallest_full_jobs,
-                )
-                if picked_job:
-                    job_id = picked_job
-                    if srv:
-                        ping_txt = f", {srv['ping']}ms" if srv.get("ping") else ""
-                        shuffle_note = f" [Smallest {srv['playing']}/{srv['maxPlayers']}{ping_txt}]"
-                        if smallest_join_counts is not None:
-                            new_count = smallest_join_counts.get(picked_job, 0) + 1
-                            smallest_join_counts[picked_job] = new_count
-                            max_p = int(srv.get("maxPlayers") or 0)
-                            if (
-                                smallest_full_jobs is not None
-                                and max_p > 0
-                                and (int(srv.get("playing") or 0) + new_count) >= max_p
-                            ):
-                                smallest_full_jobs.add(picked_job)
-                else:
-                    app._append_log(f"{log_prefix}No non-full public servers found for {uname}; using default target.")
-        except Exception as e:
-            app._append_log(f"{log_prefix}Smallest server lookup skipped for {uname}: {e}")
+        job_id, shuffle_note = _pick_smallest_server(
+            app, acc, target, job_id, smallest_full_jobs, smallest_join_counts, log_prefix
+        )
     elif allow_shuffle and cfg["shuffle_server"] and not follow_user_id and not job_id:
-        try:
-            parsed = RobloxAPI.parse_target(target)
-            if parsed.get("type") == "place":
-                picked_job, srv = RobloxAPI.pick_server_job_id(
-                    parsed["place_id"],
-                    cookie=acc.get("cookie", ""),
-                    prefer_smallest=cfg["prefer_smallest"],
-                    exclude_ids=used_shuffle_jobs,
-                )
-                if picked_job:
-                    job_id = picked_job
-                    if used_shuffle_jobs is not None:
-                        used_shuffle_jobs.add(picked_job)
-                    if srv:
-                        shuffle_note = f" [Shuffle {srv['playing']}/{srv['maxPlayers']}]"
-        except Exception as e:
-            app._append_log(f"{log_prefix}Shuffle lookup skipped for {uname}: {e}")
+        job_id, shuffle_note = _pick_shuffle_server(app, acc, target, job_id, cfg, used_shuffle_jobs, log_prefix)
 
+    # 3) Launch and find the new client process
     before_pids = set(app.win_utils._enum_roblox_pids())
     other_owned_pids = set()
     for other in getattr(app, "accounts", ()):
@@ -204,6 +154,92 @@ def launch_single_account(
     acc["_was_launched"] = True
     acc["_presence_miss_count"] = 0
 
+    new_pids, elapsed = _wait_for_new_pids(app, tracker_id, before_pids, other_owned_pids)
+    acc["_pids"] = sorted(new_pids)
+    acc["_status"] = "Launched ✓"
+    pid_info = f", PID={','.join(map(str, sorted(new_pids)))}" if new_pids else ""
+    return True, elapsed, f"{details}{shuffle_note}{pid_info}"
+
+
+def _close_duplicate_instance(app, acc: dict, uname: str, uid: str, log_prefix: str) -> None:
+    """Close this account's running client(s) before launching it again."""
+    existing_pids = app.win_utils.find_roblox_pids_for_account(
+        tracked_pids=acc.get("_pids") or [],
+        tracker_id=acc.get("_tracker_id") or "",
+        user_id=uid,
+    )
+    if existing_pids:
+        closed = app.win_utils.close_roblox_pids_graceful(existing_pids)
+        if closed:
+            acc["_pids"] = []
+            app._append_log(f"{log_prefix}Closed previous instance for {uname} (PID: {', '.join(map(str, closed))})")
+
+
+def _pick_smallest_server(
+    app, acc: dict, target: str, job_id: str, full_jobs: set, join_counts: dict, log_prefix: str
+) -> tuple[str, str]:
+    """Watcher "Smallest Server": `(job_id, note)`; `job_id` is unchanged when nothing was picked.
+
+    Counts the joins sent to each picked server in `join_counts` and adds a server to `full_jobs`
+    once those joins would fill it, so the next account goes elsewhere.
+    """
+    uname = acc.get("username", "Unknown")
+    note = ""
+    try:
+        parsed = RobloxAPI.parse_target(target)
+        if parsed.get("type") == "place":
+            cookie = acc.get("cookie", "") or (app._get_any_cookie() if hasattr(app, "_get_any_cookie") else "")
+            picked_job, srv = RobloxAPI.pick_server_job_id(
+                parsed["place_id"],
+                cookie=cookie,
+                exact_smallest=True,
+                exclude_ids=full_jobs,
+            )
+            if picked_job:
+                job_id = picked_job
+                if srv:
+                    ping_txt = f", {srv['ping']}ms" if srv.get("ping") else ""
+                    note = f" [Smallest {srv['playing']}/{srv['maxPlayers']}{ping_txt}]"
+                    if join_counts is not None:
+                        new_count = join_counts.get(picked_job, 0) + 1
+                        join_counts[picked_job] = new_count
+                        max_p = int(srv.get("maxPlayers") or 0)
+                        if full_jobs is not None and max_p > 0 and (int(srv.get("playing") or 0) + new_count) >= max_p:
+                            full_jobs.add(picked_job)
+            else:
+                app._append_log(f"{log_prefix}No non-full public servers found for {uname}; using default target.")
+    except Exception as e:
+        app._append_log(f"{log_prefix}Smallest server lookup skipped for {uname}: {e}")
+    return job_id, note
+
+
+def _pick_shuffle_server(
+    app, acc: dict, target: str, job_id: str, cfg: dict, used_jobs: set, log_prefix: str
+) -> tuple[str, str]:
+    """Auto-Shuffle: `(job_id, note)` for a public server not used yet this round; `job_id` unchanged if none."""
+    note = ""
+    try:
+        parsed = RobloxAPI.parse_target(target)
+        if parsed.get("type") == "place":
+            picked_job, srv = RobloxAPI.pick_server_job_id(
+                parsed["place_id"],
+                cookie=acc.get("cookie", ""),
+                prefer_smallest=cfg["prefer_smallest"],
+                exclude_ids=used_jobs,
+            )
+            if picked_job:
+                job_id = picked_job
+                if used_jobs is not None:
+                    used_jobs.add(picked_job)
+                if srv:
+                    note = f" [Shuffle {srv['playing']}/{srv['maxPlayers']}]"
+    except Exception as e:
+        app._append_log(f"{log_prefix}Shuffle lookup skipped for {acc.get('username', 'Unknown')}: {e}")
+    return job_id, note
+
+
+def _wait_for_new_pids(app, tracker_id: str, before_pids: set, other_owned_pids: set) -> tuple[set, float]:
+    """Wait up to 5 s for the client this launch started: `(pids, seconds waited)`."""
     t_start = time.time()
     new_pids = set()
     unowned_before = before_pids - other_owned_pids
@@ -231,11 +267,7 @@ def launch_single_account(
             if warm_hits:
                 new_pids = warm_hits
                 break
-    elapsed = time.time() - t_start
-    acc["_pids"] = sorted(new_pids)
-    acc["_status"] = "Launched ✓"
-    pid_info = f", PID={','.join(map(str, sorted(new_pids)))}" if new_pids else ""
-    return True, elapsed, f"{details}{shuffle_note}{pid_info}"
+    return new_pids, time.time() - t_start
 
 
 def apply_presence_to_account(acc: dict, pres: dict):

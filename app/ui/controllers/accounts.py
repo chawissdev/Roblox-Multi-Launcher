@@ -1,5 +1,7 @@
 """Settings persistence and account list actions (add/edit/remove/check)."""
 
+import hmac
+import logging
 import os
 import sys
 import threading
@@ -10,9 +12,14 @@ from app.config import THEME
 from app.core import dpapi
 from app.core.cdp_login import BrowserLoginHelper
 from app.core.roblox_api import RobloxAPI
+from app.core.storage import DamagedFileError
 from app.ui.dialogs.account_dialog import AccountDialog
 from app.ui.dialogs.input_dialog import ask_string
+from app.ui.theme import set_btn_colors
 
+logger = logging.getLogger(__name__)
+
+MIN_MASTER_PASSWORD_LEN = 8  # for new passwords; an existing shorter one still unlocks
 
 class AccountsMixin:
     """Mixin for RobloxLauncherApp. Relies on attributes set in RobloxLauncherApp.__init__."""
@@ -47,6 +54,7 @@ class AccountsMixin:
             "custom_fflags": self.custom_fflags_var.get().strip(),
             "shuffle_server": bool(self.shuffle_server_var.get()),
             "prefer_smallest": bool(self.prefer_smallest_var.get()),
+            "folder_acl_ignore": bool(getattr(self, "_folder_acl_ignore", False)),
         }
 
     def _apply_settings(self, s: dict):
@@ -90,6 +98,7 @@ class AccountsMixin:
         if "anti_afk_10m" not in s and "auto_afk" in s:
             self.anti_afk_10m_var.set(bool(s["auto_afk"]))
         self._watcher_enabled = bool(self.auto_relaunch_var.get())
+        self._folder_acl_ignore = bool(s.get("folder_acl_ignore", False))
 
     def _on_setting_changed(self):
         self._update_header_pills()
@@ -97,17 +106,23 @@ class AccountsMixin:
         if self._settings_loaded and self.master_password is not None:
             try:
                 self._save_accounts()
-            except Exception:
-                pass
+                self._last_settings_save_error = None
+            except Exception as e:
+                # Report each distinct failure once (this runs on every setting change), so the user
+                # isn't told "saved" when the disk is full, the file is locked or access is denied.
+                key = f"{type(e).__name__}: {e}"
+                if key != getattr(self, "_last_settings_save_error", None):
+                    self._last_settings_save_error = key
+                    logger.exception("Could not save settings")
+                    self._set_status(f"Could not save settings: {e}")
+                    self._append_log(f"Could not save settings: {e} (details in error.log)")
 
     def _load_accounts(self):
         if not self.storage.exists():
-            pw = ask_string(
-                self,
+            pw = self._ask_new_master_password(
                 "Create Master Password",
-                "Set a master password to encrypt your cookies,\n"
+                f"Set a master password (at least {MIN_MASTER_PASSWORD_LEN} characters) to encrypt your cookies,\n"
                 "or leave blank to protect them with your Windows account (no password needed):",
-                show="*",
             )
             self.master_password = pw or ""
             self._save_accounts()
@@ -115,7 +130,11 @@ class AccountsMixin:
             self._update_protection_label()
             return
 
-        raw = self.storage.read_raw()
+        try:
+            raw = self.storage.read_raw()
+        except DamagedFileError as e:
+            self._handle_damaged_file(e)
+            return
         scheme = self.storage.scheme(raw)
         if scheme == "dpapi":
             try:
@@ -138,6 +157,13 @@ class AccountsMixin:
                     continue
                 self.master_password = pw
                 self._load_data(data)
+                if self.storage.needs_upgrade(raw):
+                    try:
+                        self._save_accounts()
+                        self._append_log("Accounts file upgraded to the stronger encryption format (v2).")
+                    except Exception as e:
+                        logger.exception("Could not upgrade the accounts file to format v2")
+                        self._append_log(f"WARNING: could not upgrade the accounts file: {e}")
                 break
             else:
                 self.destroy()
@@ -153,6 +179,30 @@ class AccountsMixin:
                 self._append_log(f"WARNING: could not protect accounts file: {e}")
         self._update_protection_label()
 
+    def _ask_new_master_password(self, title: str, prompt: str):
+        """Ask for a new master password twice. Returns the password, "" for Windows protection
+        (blank), or None if cancelled. A typo here would lock the user out of their accounts, so a
+        non-blank password must be typed twice and be at least MIN_MASTER_PASSWORD_LEN long."""
+        while True:
+            pw = ask_string(self, title, prompt, show="*")
+            if pw is None or pw == "":
+                return pw
+            if len(pw) < MIN_MASTER_PASSWORD_LEN:
+                messagebox.showerror(
+                    "Password Too Short",
+                    f"Use at least {MIN_MASTER_PASSWORD_LEN} characters, "
+                    "or leave it blank to use your Windows account instead.",
+                    parent=self,
+                )
+                continue
+            again = ask_string(self, title, "Type the new master password again:", show="*")
+            if again is None:
+                return None
+            if not hmac.compare_digest(pw.encode("utf-8"), again.encode("utf-8")):
+                messagebox.showerror("Passwords Don't Match", "The two passwords are different. Try again.", parent=self)
+                continue
+            return pw
+
     def _load_data(self, data: dict):
         self.accounts = data.get("accounts", [])
         self._apply_settings(data.get("settings") or {})
@@ -160,24 +210,40 @@ class AccountsMixin:
 
     def _handle_unreadable_windows_file(self):
         """The file was protected by another Windows user/PC (or Windows was reinstalled)."""
-        start_fresh = messagebox.askyesno(
+        self._start_fresh_with_backup(
             "Cannot Unlock Accounts",
             "This accounts file was protected by a different Windows account or PC "
             "(or Windows was reinstalled), so it can't be opened here.\n\n"
             "Start with an empty account list? The unreadable file will be kept as a .bak copy.",
-            parent=self,
+            suffix="unreadable",
+            log_label="Unreadable",
         )
+
+    def _handle_damaged_file(self, err: Exception):
+        """The file is truncated, not JSON or missing fields (e.g. cut off by a crash or a sync tool)."""
+        self._start_fresh_with_backup(
+            "Accounts File Damaged",
+            f"The accounts file is damaged and can't be read ({err}).\n\n"
+            "Start with an empty account list? The damaged file will be kept as a .bak copy, "
+            "so nothing is deleted.",
+            suffix="corrupt",
+            log_label="Damaged",
+        )
+
+    def _start_fresh_with_backup(self, title: str, message: str, suffix: str, log_label: str):
+        """Ask to start with no accounts; keep the old file as <name>.<suffix>-<time>.bak, or exit."""
+        start_fresh = messagebox.askyesno(title, message, parent=self)
         if not start_fresh:
             self.destroy()
             sys.exit(0)
-        backup = f"{self.storage.data_file}.unreadable-{int(time.time())}.bak"
+        backup = f"{self.storage.data_file}.{suffix}-{int(time.time())}.bak"
         os.replace(self.storage.data_file, backup)
         self.master_password = ""
         self.accounts = []
         self._save_accounts()
         self._refresh_table()
         self._update_protection_label()
-        self._append_log(f"Unreadable accounts file kept as {os.path.basename(backup)}.")
+        self._append_log(f"{log_label} accounts file kept as {os.path.basename(backup)}.")
 
     def _update_protection_label(self):
         if self.master_password:
@@ -231,7 +297,7 @@ class AccountsMixin:
 
         self._add_login_running = True
         self._add_login_cancel.clear()
-        self.accounts_view.add_btn.configure(text="✕ Cancel", bg=THEME["red"])
+        set_btn_colors(self.accounts_view.add_btn, THEME["red"], text="✕ Cancel")
 
         def on_status(msg: str):
             self._set_status(msg, log=False)
@@ -242,7 +308,7 @@ class AccountsMixin:
 
                 def on_success():
                     self._add_login_running = False
-                    self.accounts_view.add_btn.configure(text="+ Add", bg=THEME["blue"])
+                    set_btn_colors(self.accounts_view.add_btn, THEME["blue"], text="+ Add")
                     uname = res.get("username", "Unknown")
                     uid = str(res.get("user_id", ""))
                     cookie = res.get("cookie", "")
@@ -287,7 +353,7 @@ class AccountsMixin:
 
                 def on_error():
                     self._add_login_running = False
-                    self.accounts_view.add_btn.configure(text="+ Add", bg=THEME["blue"])
+                    set_btn_colors(self.accounts_view.add_btn, THEME["blue"], text="+ Add")
                     self._set_status(f"Browser login: {err_msg}", log=True)
 
                 self.after(0, on_error)

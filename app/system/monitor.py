@@ -41,6 +41,13 @@ def _filetime_to_int(ft) -> int:
     return (ft.dwHighDateTime << 32) | ft.dwLowDateTime
 
 
+def powershell_exe() -> str:
+    """Full path to Windows PowerShell. A bare "powershell" is searched for in the app's folder and
+    the current folder before System32, so a planted powershell.exe there would run instead."""
+    root = os.environ.get("SystemRoot") or os.environ.get("windir") or r"C:\Windows"
+    return os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+
+
 class SystemMonitor:
     """Lightweight on-demand Win32 monitor for system & per-PID CPU/RAM + CPU Temp."""
 
@@ -189,7 +196,7 @@ class SystemMonitor:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
         try:
             res = subprocess.run(
-                ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+                [powershell_exe(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
                 capture_output=True,
                 text=True,
                 timeout=timeout,
@@ -197,7 +204,7 @@ class SystemMonitor:
             )
             if res.returncode == 0:
                 return (res.stdout or "").strip()
-        except Exception:
+        except Exception:  # no reading: callers treat '' as unknown (polled, so no log)
             pass
         return ""
 

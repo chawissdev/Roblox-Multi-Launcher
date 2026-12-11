@@ -3,10 +3,10 @@
 import tkinter as tk
 from tkinter import ttk
 
-from app.config import THEME
+from app.config import FONTS, THEME
 from app.ui.controllers.watcher import WATCHER_SERVER_OPTIONS
-from app.ui.scrolling import make_scroll_area, wheel_steps
-from app.ui.theme import attach_tooltip, make_btn, make_check, make_entry, make_section
+from app.ui.scrolling import guard_combo_wheel, make_scroll_area
+from app.ui.theme import attach_tooltip, make_btn, make_check, make_entry, make_section, restrict_number_entry
 
 
 class WatcherView(tk.Frame):
@@ -20,31 +20,41 @@ class WatcherView(tk.Frame):
     def _build_ui(self):
         # Scrollable container so small window heights never clip the tab
         self.canvas, body = make_scroll_area(self, THEME["bg"])
+        self._build_watcher_section(body)
+        self._build_periodic_section(body)
+        self._build_tools_section(body)
 
-        def _guard_combo_wheel(cb: ttk.Combobox):
-            """Prevent wheel-scrolling over a combobox from flipping Watcher settings."""
-            def _on_cb_wheel(event):
-                try:
-                    if body.winfo_reqheight() > self.canvas.winfo_height():
-                        self.canvas.yview_scroll(wheel_steps(event.delta), "units")
-                except tk.TclError:
-                    pass
-                return "break"
-
-            cb.bind("<MouseWheel>", _on_cb_wheel)
-
+    def _build_watcher_section(self, body):
+        """Section 1: Auto-Relaunch Watcher switch, timing, mode, scope, server and status."""
         # Section 1: Auto-Relaunch Watcher
         w_sec = make_section(body, "AUTO-RELAUNCH WATCHER")
+        w_sec.pack_configure(pady=(0, 5))
+        w_sec.configure(pady=6)
+        self._build_watcher_top_row(w_sec)
+        self._build_watcher_timing_row(w_sec, body)
+        self._build_watcher_scope_row(w_sec, body)
 
+        row_status = tk.Frame(w_sec, bg=THEME["card"])
+        row_status.pack(fill="x")
+        tk.Label(
+            row_status,
+            textvariable=self.app.watcher_status_var,
+            bg=THEME["card"],
+            fg=THEME["fg_muted"],
+            font=FONTS["sm"],
+            anchor="w",
+        ).pack(side="left", fill="x", expand=True)
+
+    def _build_watcher_top_row(self, w_sec):
         row_top = tk.Frame(w_sec, bg=THEME["card"])
-        row_top.pack(fill="x", pady=(0, 6))
+        row_top.pack(fill="x", pady=(0, 4))
         make_check(
             row_top,
             "Enable Auto-Relaunch Watcher",
             self.app.auto_relaunch_var,
             cmd=self.app._toggle_auto_relaunch,
         ).pack(side="left")
-        make_btn(
+        check_now_btn = make_btn(
             row_top,
             "↻ Check Now",
             self.app._run_watcher_cycle_now,
@@ -52,50 +62,79 @@ class WatcherView(tk.Frame):
             bold=True,
             padx=9,
             pady=2,
-        ).pack(side="right")
+        )
+        check_now_btn.pack(side="right")
+        attach_tooltip(check_now_btn, "Run one watcher check right now (works even when the watcher is off).")
 
+    def _build_watcher_timing_row(self, w_sec, body):
+        """Check interval, relaunch cooldown and detection mode."""
         row_cfg1 = tk.Frame(w_sec, bg=THEME["card"])
-        row_cfg1.pack(fill="x", pady=(0, 5))
+        row_cfg1.pack(fill="x", pady=(0, 4))
 
-        tk.Label(row_cfg1, text="Check (s):", bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 8)).pack(side="left")
+        tk.Label(row_cfg1, text="Check (s):", bg=THEME["card"], fg=THEME["fg_dim"], font=FONTS["sm"]).pack(side="left")
         e_int = make_entry(row_cfg1, self.app.watcher_interval_var, width=4, justify="center")
         e_int.pack(side="left", padx=(4, 10), ipady=1)
         e_int.bind("<FocusOut>", lambda _e: self.app._on_watcher_option_changed())
+        e_int.bind("<Return>", lambda _e: self.app._on_watcher_option_changed())
+        attach_tooltip(e_int, "Seconds between automatic watcher checks.")
+        restrict_number_entry(e_int, max_len=4, allow_decimal=True)
+        self.interval_entry = e_int
 
-        tk.Label(row_cfg1, text="Cooldown (s):", bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 8)).pack(side="left")
+        tk.Label(row_cfg1, text="Cooldown (s):", bg=THEME["card"], fg=THEME["fg_dim"], font=FONTS["sm"]).pack(side="left")
         e_cd = make_entry(row_cfg1, self.app.relaunch_cooldown_var, width=4, justify="center")
         e_cd.pack(side="left", padx=(4, 10), ipady=1)
         e_cd.bind("<FocusOut>", lambda _e: self.app._on_watcher_option_changed())
+        e_cd.bind("<Return>", lambda _e: self.app._on_watcher_option_changed())
+        attach_tooltip(
+            e_cd, "After an account is launched, wait at least this many seconds before relaunching it again (minimum 30)."
+        )
+        restrict_number_entry(e_cd, max_len=4, allow_decimal=True)
+        self.cooldown_entry = e_cd
 
-        tk.Label(row_cfg1, text="Mode:", bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 8)).pack(side="left")
+        tk.Label(row_cfg1, text="Mode:", bg=THEME["card"], fg=THEME["fg_dim"], font=FONTS["sm"]).pack(side="left")
         mode_cb = ttk.Combobox(
             row_cfg1,
             textvariable=self.app.watcher_mode_var,
             values=["Process + Log + Presence", "Process + Log", "Process Only"],
             state="readonly",
-            width=21,
+            width=25,
             style="Minimal.TCombobox",
         )
         mode_cb.pack(side="left", padx=(4, 0))
         mode_cb.bind("<<ComboboxSelected>>", lambda _e: self.app._on_watcher_option_changed())
-        _guard_combo_wheel(mode_cb)
+        guard_combo_wheel(mode_cb, self.canvas, body)
+        attach_tooltip(
+            mode_cb,
+            "What counts as 'needs a relaunch':\n"
+            "• Process Only: the account's Roblox client is no longer running.\n"
+            "• + Log: also when the client's log shows a disconnect.\n"
+            "• + Presence: also when Roblox reports the account is no longer in a game (checked over several rounds).",
+        )
 
+    def _build_watcher_scope_row(self, w_sec, body):
+        """Which accounts the Watcher covers and which server it rejoins."""
         row_cfg2 = tk.Frame(w_sec, bg=THEME["card"])
-        row_cfg2.pack(fill="x", pady=(0, 4))
-        tk.Label(row_cfg2, text="Scope:", bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 8)).pack(side="left")
+        row_cfg2.pack(fill="x", pady=(0, 3))
+        tk.Label(row_cfg2, text="Scope:", bg=THEME["card"], fg=THEME["fg_dim"], font=FONTS["sm"]).pack(side="left")
         scope_cb = ttk.Combobox(
             row_cfg2,
             textvariable=self.app.watcher_scope_var,
             values=["Checked Accounts", "Previously Launched Only"],
             state="readonly",
-            width=21,
+            width=24,
             style="Minimal.TCombobox",
         )
-        scope_cb.pack(side="left", padx=(4, 12))
+        scope_cb.pack(side="left", padx=(4, 10))
         scope_cb.bind("<<ComboboxSelected>>", lambda _e: self.app._on_watcher_option_changed())
-        _guard_combo_wheel(scope_cb)
+        guard_combo_wheel(scope_cb, self.canvas, body)
+        attach_tooltip(
+            scope_cb,
+            "Which accounts the watcher looks after (only accounts with a Map set):\n"
+            "• Checked Accounts: every checked (☑) account.\n"
+            "• Previously Launched Only: only accounts launched from this launcher since it opened.",
+        )
 
-        tk.Label(row_cfg2, text="Server:", bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 8)).pack(side="left")
+        tk.Label(row_cfg2, text="Server:", bg=THEME["card"], fg=THEME["fg_dim"], font=FONTS["sm"]).pack(side="left")
         self.watcher_server_cb = ttk.Combobox(
             row_cfg2,
             textvariable=self.app.watcher_server_var,
@@ -106,7 +145,7 @@ class WatcherView(tk.Frame):
         )
         self.watcher_server_cb.pack(side="left", padx=(4, 0))
         self.watcher_server_cb.bind("<<ComboboxSelected>>", lambda _e: self.app._on_watcher_option_changed())
-        _guard_combo_wheel(self.watcher_server_cb)
+        guard_combo_wheel(self.watcher_server_cb, self.canvas, body)
         attach_tooltip(
             self.watcher_server_cb,
             "Choose where Watcher sends disconnected accounts on relaunch:\n"
@@ -115,24 +154,16 @@ class WatcherView(tk.Frame):
             "(VIP/Private server links are kept as-is; falls back to default if lookup fails).",
         )
 
-        row_status = tk.Frame(w_sec, bg=THEME["card"])
-        row_status.pack(fill="x")
-        tk.Label(
-            row_status,
-            textvariable=self.app.watcher_status_var,
-            bg=THEME["card"],
-            fg=THEME["fg_muted"],
-            font=("Segoe UI", 8),
-            anchor="w",
-        ).pack(side="left", fill="x", expand=True)
-
+    def _build_periodic_section(self, body):
         # Section 2: Every 10 minutes (Trim RAM / Anti-AFK)
         p_sec = make_section(body, "EVERY 10 MINUTES")
+        p_sec.pack_configure(pady=(0, 5))
+        p_sec.configure(pady=6)
         p_row = tk.Frame(p_sec, bg=THEME["card"])
         p_row.pack(fill="x")
-        make_check(p_row, "Trim RAM", self.app.auto_trim_10m_var, cmd=self.app._toggle_periodic_tasks).pack(
-            side="left", padx=(0, 14)
-        )
+        trim10_chk = make_check(p_row, "Trim RAM", self.app.auto_trim_10m_var, cmd=self.app._toggle_periodic_tasks)
+        trim10_chk.pack(side="left", padx=(0, 14))
+        attach_tooltip(trim10_chk, "Every 10 minutes, free memory from all Roblox clients (they keep running).")
         afk_chk = make_check(p_row, "Anti-AFK", self.app.anti_afk_10m_var, cmd=self.app._toggle_periodic_tasks)
         afk_chk.pack(side="left", padx=(0, 14))
         attach_tooltip(
@@ -140,47 +171,60 @@ class WatcherView(tk.Frame):
             "Presses Esc in each Roblox window so Roblox does not kick you for being idle (20 min). "
             "Minimized windows are restored for a moment, then minimized again; focus returns to your window.",
         )
-        make_btn(p_row, "\u25b6 Run Now", self.app._run_periodic_now, padx=9, pady=2).pack(side="right")
+        run_now_btn = make_btn(p_row, "\u25b6 Run Now", self.app._run_periodic_now, padx=9, pady=2)
+        run_now_btn.pack(side="right")
+        attach_tooltip(run_now_btn, "Run the checked 10-minute tasks once, right now.")
         tk.Label(
-            p_row, textvariable=self.app.periodic_status_var, bg=THEME["card"], fg=THEME["fg_muted"], font=("Segoe UI", 8)
+            p_row, textvariable=self.app.periodic_status_var, bg=THEME["card"], fg=THEME["fg_muted"], font=FONTS["sm"]
         ).pack(side="right", padx=(0, 8))
 
+    def _build_tools_section(self, body):
         # Section 3: Window Manager & RAM Tools
         t_sec = make_section(body, "WINDOW MANAGER & RAM")
+        t_sec.pack_configure(pady=(0, 0))
+        t_sec.configure(pady=6)
 
         grid = tk.Frame(t_sec, bg=THEME["card"])
-        grid.pack(fill="x", pady=(0, 6))
+        grid.pack(fill="x", pady=(0, 3))
         for c in range(3):
             grid.columnconfigure(c, weight=1, uniform="wtool")
 
-        make_btn(grid, "⊡ Tiny 320×240 (F6)", self.app._arrange_tiny_windows, bg="#0369a1", bold=True, pady=5).grid(
-            row=0, column=0, sticky="ew", padx=(0, 4), pady=2
-        )
-        make_btn(grid, "⊞ Arrange Grid (F7)", self.app._arrange_windows, bg=THEME["teal"], bold=True, pady=5).grid(
-            row=0, column=1, sticky="ew", padx=2, pady=2
-        )
-        make_btn(grid, "🧹 Trim RAM (F4)", self.app._trim_ram, bg=THEME["purple"], bold=True, pady=5).grid(
-            row=0, column=2, sticky="ew", padx=(4, 0), pady=2
-        )
+        # (label, command, fill, bold, tooltip) laid out left-to-right, top-to-bottom in 3 columns
+        tools = [
+            ("⊡ Tiny 320×240 (F6)", self.app._arrange_tiny_windows, THEME["sky_deep"], True,
+             "Shrink every Roblox window to 320×240 and tile them on the monitor under the mouse. "
+             "Saves GPU when running many clients."),
+            ("⊞ Arrange Grid (F7)", self.app._arrange_windows, THEME["teal"], True,
+             "Tile every Roblox window at 800×600 on the monitor under the mouse."),
+            ("Trim RAM (F4)", self.app._trim_ram, THEME["purple"], True,
+             "Free memory from every Roblox client now (they keep running)."),
+            ("— Minimize All (F9)", self.app._minimize_all, None, False, "Minimize every Roblox window."),
+            ("□ Restore All (F10)", self.app._restore_all, None, False,
+             "Restore every minimized Roblox window (keeps the Tiny layout if it was active)."),
+            ("✕ Close All Roblox", self.app._close_all_roblox, THEME["red_dark"], True,
+             "Force-close every running Roblox client, for all accounts."),
+        ]
+        for i, (label, cmd, fill, bold, tip) in enumerate(tools):
+            row, col = divmod(i, 3)
+            btn = make_btn(grid, label, cmd, bg=fill, bold=bold, pady=3)
+            btn.grid(row=row, column=col, sticky="ew", padx=((0, 4), 2, (4, 0))[col], pady=1)
+            attach_tooltip(btn, tip)
+        self._build_tools_options(t_sec)
 
-        make_btn(grid, "🗕 Minimize All (F9)", self.app._minimize_all, pady=5).grid(
-            row=1, column=0, sticky="ew", padx=(0, 4), pady=2
-        )
-        make_btn(grid, "🗖 Restore All (F10)", self.app._restore_all, pady=5).grid(
-            row=1, column=1, sticky="ew", padx=2, pady=2
-        )
-        make_btn(grid, "✕ Close All Roblox", self.app._close_all_roblox, bg=THEME["red_dark"], bold=True, pady=5).grid(
-            row=1, column=2, sticky="ew", padx=(4, 0), pady=2
-        )
-
+    def _build_tools_options(self, t_sec):
+        """Launch options (auto-minimize, auto-trim) and the global hotkeys switch."""
         opt1 = tk.Frame(t_sec, bg=THEME["card"])
         opt1.pack(fill="x", pady=(2, 1))
-        make_check(opt1, "Auto-Minimize on Launch", self.app.auto_min_var, cmd=self.app._on_setting_changed, font_size=8).pack(
-            side="left", padx=(0, 12)
+        auto_min_chk = make_check(
+            opt1, "Auto-Minimize on Launch", self.app.auto_min_var, cmd=self.app._on_setting_changed, font_size=8
         )
-        make_check(opt1, "Auto-Trim on Launch", self.app.auto_trim_var, cmd=self.app._on_setting_changed, font_size=8).pack(
-            side="left"
+        auto_min_chk.pack(side="left", padx=(0, 12))
+        attach_tooltip(auto_min_chk, "Minimize each Roblox window a few seconds after it launches.")
+        auto_trim_chk = make_check(
+            opt1, "Auto-Trim on Launch", self.app.auto_trim_var, cmd=self.app._on_setting_changed, font_size=8
         )
+        auto_trim_chk.pack(side="left")
+        attach_tooltip(auto_trim_chk, "Free memory from each Roblox client during its first seconds after launch.")
 
         opt2 = tk.Frame(t_sec, bg=THEME["card"])
         opt2.pack(fill="x")

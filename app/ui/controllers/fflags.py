@@ -3,6 +3,7 @@
 import os
 from tkinter import filedialog, messagebox
 
+from app.config import THEME
 from app.core.fflags import ClientSettingsPatcher
 from app.core.profiles import PROFILES, detect_profile
 
@@ -14,12 +15,19 @@ class FFlagsMixin:
     # Error 773 & FFlags / FPS Handlers
     # -----------------------------
     def _update_773_status_label(self):
+        view = getattr(self, "settings_view", None)
         if self.win_utils.is_773_fix_active():
             self.status_773_var.set("Locked ✓")
+            if view is not None and hasattr(view, "set_773_status_color"):
+                view.set_773_status_color(THEME["green_fg"])
         elif self.fix_773_var.get():
             self.status_773_var.set("Pending")
+            if view is not None and hasattr(view, "set_773_status_color"):
+                view.set_773_status_color(THEME["amber_fg"])
         else:
             self.status_773_var.set("Off")
+            if view is not None and hasattr(view, "set_773_status_color"):
+                view.set_773_status_color(THEME["fg_muted"])
 
     def _toggle_773_fix(self):
         if self.fix_773_var.get():
@@ -97,6 +105,8 @@ class FFlagsMixin:
         view = getattr(self, "settings_view", None)
         if view is not None:
             view.highlight_profile(key)
+            if hasattr(view, "highlight_fps_preset"):
+                view.highlight_fps_preset(bool(self.fps_enabled_var.get()), self.fps_value_var.get())
 
     def _browse_custom_fflags(self):
         path = filedialog.askopenfilename(

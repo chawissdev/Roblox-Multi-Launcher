@@ -1,0 +1,3291 @@
+{
+ "capture_letter": {
+  "steps": [
+   [
+    [
+     "click",
+     "Capture"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "key_tap",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Key:"
+      ],
+      [
+       "Entry",
+       "E"
+      ],
+      [
+       "Button",
+       "Press key..."
+      ],
+      [
+       "Label",
+       "Hold (ms):"
+      ],
+      [
+       "Entry",
+       "55"
+      ],
+      [
+       "Label",
+       "Press any key on your keyboard to capture it (including Enter, Esc, and Shift/Ctrl/Alt)."
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "key",
+     "a"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "key_tap",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Key:"
+      ],
+      [
+       "Entry",
+       "A"
+      ],
+      [
+       "Button",
+       "Capture"
+      ],
+      [
+       "Label",
+       "Hold (ms):"
+      ],
+      [
+       "Entry",
+       "55"
+      ],
+      [
+       "Label",
+       ""
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "click",
+     "Save Step"
+    ],
+    {
+     "open": false
+    }
+   ]
+  ],
+  "start": {
+   "open": true,
+   "viewable": true,
+   "widgets": [
+    [
+     "Label",
+     "Action:"
+    ],
+    [
+     "TCombobox",
+     "key_tap",
+     [
+      "key_tap",
+      "key_down",
+      "key_up",
+      "key_combo",
+      "type_text",
+      "mouse_click",
+      "mouse_down",
+      "mouse_up",
+      "mouse_move",
+      "mouse_wheel",
+      "wait",
+      "loop_start",
+      "loop_end"
+     ]
+    ],
+    [
+     "Label",
+     "Key:"
+    ],
+    [
+     "Entry",
+     "E"
+    ],
+    [
+     "Button",
+     "Capture"
+    ],
+    [
+     "Label",
+     "Hold (ms):"
+    ],
+    [
+     "Entry",
+     "55"
+    ],
+    [
+     "Label",
+     ""
+    ],
+    [
+     "Button",
+     "Save Step"
+    ],
+    [
+     "Button",
+     "Cancel"
+    ]
+   ]
+  },
+  "result": {
+   "type": "key_tap",
+   "key": "A",
+   "hold_ms": 55
+  }
+ },
+ "capture_escape": {
+  "steps": [
+   [
+    [
+     "click",
+     "Capture"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "key_down",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Key:"
+      ],
+      [
+       "Entry",
+       "W"
+      ],
+      [
+       "Button",
+       "Press key..."
+      ],
+      [
+       "Label",
+       "Press any key on your keyboard to capture it (including Enter, Esc, and Shift/Ctrl/Alt)."
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "key",
+     "Escape"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "key_down",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Key:"
+      ],
+      [
+       "Entry",
+       "Esc"
+      ],
+      [
+       "Button",
+       "Capture"
+      ],
+      [
+       "Label",
+       ""
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "click",
+     "Save Step"
+    ],
+    {
+     "open": false
+    }
+   ]
+  ],
+  "start": {
+   "open": true,
+   "viewable": true,
+   "widgets": [
+    [
+     "Label",
+     "Action:"
+    ],
+    [
+     "TCombobox",
+     "key_down",
+     [
+      "key_tap",
+      "key_down",
+      "key_up",
+      "key_combo",
+      "type_text",
+      "mouse_click",
+      "mouse_down",
+      "mouse_up",
+      "mouse_move",
+      "mouse_wheel",
+      "wait",
+      "loop_start",
+      "loop_end"
+     ]
+    ],
+    [
+     "Label",
+     "Key:"
+    ],
+    [
+     "Entry",
+     "W"
+    ],
+    [
+     "Button",
+     "Capture"
+    ],
+    [
+     "Label",
+     ""
+    ],
+    [
+     "Button",
+     "Save Step"
+    ],
+    [
+     "Button",
+     "Cancel"
+    ]
+   ]
+  },
+  "result": {
+   "type": "key_down",
+   "key": "Esc"
+  }
+ },
+ "capture_enter": {
+  "steps": [
+   [
+    [
+     "click",
+     "Capture"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "key_up",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Key:"
+      ],
+      [
+       "Entry",
+       "W"
+      ],
+      [
+       "Button",
+       "Press key..."
+      ],
+      [
+       "Label",
+       "Press any key on your keyboard to capture it (including Enter, Esc, and Shift/Ctrl/Alt)."
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "key",
+     "Return"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "key_up",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Key:"
+      ],
+      [
+       "Entry",
+       "Enter"
+      ],
+      [
+       "Button",
+       "Capture"
+      ],
+      [
+       "Label",
+       ""
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "click",
+     "Save Step"
+    ],
+    {
+     "open": false
+    }
+   ]
+  ],
+  "start": {
+   "open": true,
+   "viewable": true,
+   "widgets": [
+    [
+     "Label",
+     "Action:"
+    ],
+    [
+     "TCombobox",
+     "key_up",
+     [
+      "key_tap",
+      "key_down",
+      "key_up",
+      "key_combo",
+      "type_text",
+      "mouse_click",
+      "mouse_down",
+      "mouse_up",
+      "mouse_move",
+      "mouse_wheel",
+      "wait",
+      "loop_start",
+      "loop_end"
+     ]
+    ],
+    [
+     "Label",
+     "Key:"
+    ],
+    [
+     "Entry",
+     "W"
+    ],
+    [
+     "Button",
+     "Capture"
+    ],
+    [
+     "Label",
+     ""
+    ],
+    [
+     "Button",
+     "Save Step"
+    ],
+    [
+     "Button",
+     "Cancel"
+    ]
+   ]
+  },
+  "result": {
+   "type": "key_up",
+   "key": "Enter"
+  }
+ },
+ "capture_modifier": {
+  "steps": [
+   [
+    [
+     "click",
+     "Capture"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "key_tap",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Key:"
+      ],
+      [
+       "Entry",
+       "Space"
+      ],
+      [
+       "Button",
+       "Press key..."
+      ],
+      [
+       "Label",
+       "Hold (ms):"
+      ],
+      [
+       "Entry",
+       "40"
+      ],
+      [
+       "Label",
+       "Press any key on your keyboard to capture it (including Enter, Esc, and Shift/Ctrl/Alt)."
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "key",
+     "Control_L"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "key_tap",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Key:"
+      ],
+      [
+       "Entry",
+       "LCtrl"
+      ],
+      [
+       "Button",
+       "Capture"
+      ],
+      [
+       "Label",
+       "Hold (ms):"
+      ],
+      [
+       "Entry",
+       "40"
+      ],
+      [
+       "Label",
+       ""
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "click",
+     "Save Step"
+    ],
+    {
+     "open": false
+    }
+   ]
+  ],
+  "start": {
+   "open": true,
+   "viewable": true,
+   "widgets": [
+    [
+     "Label",
+     "Action:"
+    ],
+    [
+     "TCombobox",
+     "key_tap",
+     [
+      "key_tap",
+      "key_down",
+      "key_up",
+      "key_combo",
+      "type_text",
+      "mouse_click",
+      "mouse_down",
+      "mouse_up",
+      "mouse_move",
+      "mouse_wheel",
+      "wait",
+      "loop_start",
+      "loop_end"
+     ]
+    ],
+    [
+     "Label",
+     "Key:"
+    ],
+    [
+     "Entry",
+     "Space"
+    ],
+    [
+     "Button",
+     "Capture"
+    ],
+    [
+     "Label",
+     "Hold (ms):"
+    ],
+    [
+     "Entry",
+     "40"
+    ],
+    [
+     "Label",
+     ""
+    ],
+    [
+     "Button",
+     "Save Step"
+    ],
+    [
+     "Button",
+     "Cancel"
+    ]
+   ]
+  },
+  "result": {
+   "type": "key_tap",
+   "key": "LCtrl",
+   "hold_ms": 40
+  }
+ },
+ "capture_twice": {
+  "steps": [
+   [
+    [
+     "click",
+     "Capture"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "key_tap",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Key:"
+      ],
+      [
+       "Entry",
+       "Space"
+      ],
+      [
+       "Button",
+       "Press key..."
+      ],
+      [
+       "Label",
+       "Hold (ms):"
+      ],
+      [
+       "Entry",
+       "40"
+      ],
+      [
+       "Label",
+       "Press any key on your keyboard to capture it (including Enter, Esc, and Shift/Ctrl/Alt)."
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "click",
+     "Press key..."
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "key_tap",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Key:"
+      ],
+      [
+       "Entry",
+       "Space"
+      ],
+      [
+       "Button",
+       "Press key..."
+      ],
+      [
+       "Label",
+       "Hold (ms):"
+      ],
+      [
+       "Entry",
+       "40"
+      ],
+      [
+       "Label",
+       "Press any key on your keyboard to capture it (including Enter, Esc, and Shift/Ctrl/Alt)."
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "key",
+     "F5"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "key_tap",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Key:"
+      ],
+      [
+       "Entry",
+       "F5"
+      ],
+      [
+       "Button",
+       "Capture"
+      ],
+      [
+       "Label",
+       "Hold (ms):"
+      ],
+      [
+       "Entry",
+       "40"
+      ],
+      [
+       "Label",
+       ""
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "click",
+     "Save Step"
+    ],
+    {
+     "open": false
+    }
+   ]
+  ],
+  "start": {
+   "open": true,
+   "viewable": true,
+   "widgets": [
+    [
+     "Label",
+     "Action:"
+    ],
+    [
+     "TCombobox",
+     "key_tap",
+     [
+      "key_tap",
+      "key_down",
+      "key_up",
+      "key_combo",
+      "type_text",
+      "mouse_click",
+      "mouse_down",
+      "mouse_up",
+      "mouse_move",
+      "mouse_wheel",
+      "wait",
+      "loop_start",
+      "loop_end"
+     ]
+    ],
+    [
+     "Label",
+     "Key:"
+    ],
+    [
+     "Entry",
+     "Space"
+    ],
+    [
+     "Button",
+     "Capture"
+    ],
+    [
+     "Label",
+     "Hold (ms):"
+    ],
+    [
+     "Entry",
+     "40"
+    ],
+    [
+     "Label",
+     ""
+    ],
+    [
+     "Button",
+     "Save Step"
+    ],
+    [
+     "Button",
+     "Cancel"
+    ]
+   ]
+  },
+  "result": {
+   "type": "key_tap",
+   "key": "F5",
+   "hold_ms": 40
+  }
+ },
+ "combo_add_keys": {
+  "steps": [
+   [
+    [
+     "click",
+     "Add Key"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "key_combo",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Keys (+):"
+      ],
+      [
+       "Entry",
+       "Ctrl"
+      ],
+      [
+       "Button",
+       "Press key..."
+      ],
+      [
+       "Label",
+       "Hold (ms):"
+      ],
+      [
+       "Entry",
+       "30"
+      ],
+      [
+       "Label",
+       "Press any key on your keyboard to capture it (including Enter, Esc, and Shift/Ctrl/Alt)."
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "key",
+     "Control_L"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "key_combo",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Keys (+):"
+      ],
+      [
+       "Entry",
+       "Ctrl+LCtrl"
+      ],
+      [
+       "Button",
+       "Add Key"
+      ],
+      [
+       "Label",
+       "Hold (ms):"
+      ],
+      [
+       "Entry",
+       "30"
+      ],
+      [
+       "Label",
+       ""
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "click",
+     "Add Key"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "key_combo",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Keys (+):"
+      ],
+      [
+       "Entry",
+       "Ctrl+LCtrl"
+      ],
+      [
+       "Button",
+       "Press key..."
+      ],
+      [
+       "Label",
+       "Hold (ms):"
+      ],
+      [
+       "Entry",
+       "30"
+      ],
+      [
+       "Label",
+       "Press any key on your keyboard to capture it (including Enter, Esc, and Shift/Ctrl/Alt)."
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "key",
+     "s"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "key_combo",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Keys (+):"
+      ],
+      [
+       "Entry",
+       "Ctrl+LCtrl+S"
+      ],
+      [
+       "Button",
+       "Add Key"
+      ],
+      [
+       "Label",
+       "Hold (ms):"
+      ],
+      [
+       "Entry",
+       "30"
+      ],
+      [
+       "Label",
+       ""
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "click",
+     "Save Step"
+    ],
+    {
+     "open": false
+    }
+   ]
+  ],
+  "start": {
+   "open": true,
+   "viewable": true,
+   "widgets": [
+    [
+     "Label",
+     "Action:"
+    ],
+    [
+     "TCombobox",
+     "key_combo",
+     [
+      "key_tap",
+      "key_down",
+      "key_up",
+      "key_combo",
+      "type_text",
+      "mouse_click",
+      "mouse_down",
+      "mouse_up",
+      "mouse_move",
+      "mouse_wheel",
+      "wait",
+      "loop_start",
+      "loop_end"
+     ]
+    ],
+    [
+     "Label",
+     "Keys (+):"
+    ],
+    [
+     "Entry",
+     "Ctrl"
+    ],
+    [
+     "Button",
+     "Add Key"
+    ],
+    [
+     "Label",
+     "Hold (ms):"
+    ],
+    [
+     "Entry",
+     "30"
+    ],
+    [
+     "Label",
+     ""
+    ],
+    [
+     "Button",
+     "Save Step"
+    ],
+    [
+     "Button",
+     "Cancel"
+    ]
+   ]
+  },
+  "result": {
+   "type": "key_combo",
+   "keys": [
+    "Ctrl",
+    "LCtrl",
+    "S"
+   ],
+   "hold_ms": 30
+  }
+ },
+ "capture_then_switch_type": {
+  "steps": [
+   [
+    [
+     "click",
+     "Capture"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "key_tap",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Key:"
+      ],
+      [
+       "Entry",
+       "Space"
+      ],
+      [
+       "Button",
+       "Press key..."
+      ],
+      [
+       "Label",
+       "Hold (ms):"
+      ],
+      [
+       "Entry",
+       "40"
+      ],
+      [
+       "Label",
+       "Press any key on your keyboard to capture it (including Enter, Esc, and Shift/Ctrl/Alt)."
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "select",
+     "wait"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "wait",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Delay (ms):"
+      ],
+      [
+       "Entry",
+       "500"
+      ],
+      [
+       "Label",
+       "Jitter (±ms):"
+      ],
+      [
+       "Entry",
+       "0"
+      ],
+      [
+       "Label",
+       ""
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "key",
+     "a"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "wait",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Delay (ms):"
+      ],
+      [
+       "Entry",
+       "500"
+      ],
+      [
+       "Label",
+       "Jitter (±ms):"
+      ],
+      [
+       "Entry",
+       "0"
+      ],
+      [
+       "Label",
+       ""
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "click",
+     "Save Step"
+    ],
+    {
+     "open": false
+    }
+   ]
+  ],
+  "start": {
+   "open": true,
+   "viewable": true,
+   "widgets": [
+    [
+     "Label",
+     "Action:"
+    ],
+    [
+     "TCombobox",
+     "key_tap",
+     [
+      "key_tap",
+      "key_down",
+      "key_up",
+      "key_combo",
+      "type_text",
+      "mouse_click",
+      "mouse_down",
+      "mouse_up",
+      "mouse_move",
+      "mouse_wheel",
+      "wait",
+      "loop_start",
+      "loop_end"
+     ]
+    ],
+    [
+     "Label",
+     "Key:"
+    ],
+    [
+     "Entry",
+     "Space"
+    ],
+    [
+     "Button",
+     "Capture"
+    ],
+    [
+     "Label",
+     "Hold (ms):"
+    ],
+    [
+     "Entry",
+     "40"
+    ],
+    [
+     "Label",
+     ""
+    ],
+    [
+     "Button",
+     "Save Step"
+    ],
+    [
+     "Button",
+     "Cancel"
+    ]
+   ]
+  },
+  "result": {
+   "type": "wait",
+   "ms": 500,
+   "jitter_ms": 0
+  }
+ },
+ "capture_then_cancel": {
+  "steps": [
+   [
+    [
+     "click",
+     "Capture"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "key_tap",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Key:"
+      ],
+      [
+       "Entry",
+       "Space"
+      ],
+      [
+       "Button",
+       "Press key..."
+      ],
+      [
+       "Label",
+       "Hold (ms):"
+      ],
+      [
+       "Entry",
+       "40"
+      ],
+      [
+       "Label",
+       "Press any key on your keyboard to capture it (including Enter, Esc, and Shift/Ctrl/Alt)."
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "click",
+     "Cancel"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "key_tap",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Key:"
+      ],
+      [
+       "Entry",
+       "Space"
+      ],
+      [
+       "Button",
+       "Capture"
+      ],
+      [
+       "Label",
+       "Hold (ms):"
+      ],
+      [
+       "Entry",
+       "40"
+      ],
+      [
+       "Label",
+       ""
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "click",
+     "Cancel"
+    ],
+    {
+     "open": false
+    }
+   ]
+  ],
+  "start": {
+   "open": true,
+   "viewable": true,
+   "widgets": [
+    [
+     "Label",
+     "Action:"
+    ],
+    [
+     "TCombobox",
+     "key_tap",
+     [
+      "key_tap",
+      "key_down",
+      "key_up",
+      "key_combo",
+      "type_text",
+      "mouse_click",
+      "mouse_down",
+      "mouse_up",
+      "mouse_move",
+      "mouse_wheel",
+      "wait",
+      "loop_start",
+      "loop_end"
+     ]
+    ],
+    [
+     "Label",
+     "Key:"
+    ],
+    [
+     "Entry",
+     "Space"
+    ],
+    [
+     "Button",
+     "Capture"
+    ],
+    [
+     "Label",
+     "Hold (ms):"
+    ],
+    [
+     "Entry",
+     "40"
+    ],
+    [
+     "Label",
+     ""
+    ],
+    [
+     "Button",
+     "Save Step"
+    ],
+    [
+     "Button",
+     "Cancel"
+    ]
+   ]
+  },
+  "result": null
+ },
+ "capture_then_close": {
+  "steps": [
+   [
+    [
+     "click",
+     "Capture"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "key_tap",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Key:"
+      ],
+      [
+       "Entry",
+       "Space"
+      ],
+      [
+       "Button",
+       "Press key..."
+      ],
+      [
+       "Label",
+       "Hold (ms):"
+      ],
+      [
+       "Entry",
+       "40"
+      ],
+      [
+       "Label",
+       "Press any key on your keyboard to capture it (including Enter, Esc, and Shift/Ctrl/Alt)."
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "close"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "key_tap",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Key:"
+      ],
+      [
+       "Entry",
+       "Space"
+      ],
+      [
+       "Button",
+       "Capture"
+      ],
+      [
+       "Label",
+       "Hold (ms):"
+      ],
+      [
+       "Entry",
+       "40"
+      ],
+      [
+       "Label",
+       ""
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "close"
+    ],
+    {
+     "open": false
+    }
+   ]
+  ],
+  "start": {
+   "open": true,
+   "viewable": true,
+   "widgets": [
+    [
+     "Label",
+     "Action:"
+    ],
+    [
+     "TCombobox",
+     "key_tap",
+     [
+      "key_tap",
+      "key_down",
+      "key_up",
+      "key_combo",
+      "type_text",
+      "mouse_click",
+      "mouse_down",
+      "mouse_up",
+      "mouse_move",
+      "mouse_wheel",
+      "wait",
+      "loop_start",
+      "loop_end"
+     ]
+    ],
+    [
+     "Label",
+     "Key:"
+    ],
+    [
+     "Entry",
+     "Space"
+    ],
+    [
+     "Button",
+     "Capture"
+    ],
+    [
+     "Label",
+     "Hold (ms):"
+    ],
+    [
+     "Entry",
+     "40"
+    ],
+    [
+     "Label",
+     ""
+    ],
+    [
+     "Button",
+     "Save Step"
+    ],
+    [
+     "Button",
+     "Cancel"
+    ]
+   ]
+  },
+  "result": null
+ },
+ "escape_closes": {
+  "steps": [
+   [
+    [
+     "key",
+     "Escape"
+    ],
+    {
+     "open": false
+    }
+   ]
+  ],
+  "start": {
+   "open": true,
+   "viewable": true,
+   "widgets": [
+    [
+     "Label",
+     "Action:"
+    ],
+    [
+     "TCombobox",
+     "key_tap",
+     [
+      "key_tap",
+      "key_down",
+      "key_up",
+      "key_combo",
+      "type_text",
+      "mouse_click",
+      "mouse_down",
+      "mouse_up",
+      "mouse_move",
+      "mouse_wheel",
+      "wait",
+      "loop_start",
+      "loop_end"
+     ]
+    ],
+    [
+     "Label",
+     "Key:"
+    ],
+    [
+     "Entry",
+     "Space"
+    ],
+    [
+     "Button",
+     "Capture"
+    ],
+    [
+     "Label",
+     "Hold (ms):"
+    ],
+    [
+     "Entry",
+     "40"
+    ],
+    [
+     "Label",
+     ""
+    ],
+    [
+     "Button",
+     "Save Step"
+    ],
+    [
+     "Button",
+     "Cancel"
+    ]
+   ]
+  },
+  "result": null
+ },
+ "return_saves": {
+  "steps": [
+   [
+    [
+     "key",
+     "Return"
+    ],
+    {
+     "open": false
+    }
+   ]
+  ],
+  "start": {
+   "open": true,
+   "viewable": true,
+   "widgets": [
+    [
+     "Label",
+     "Action:"
+    ],
+    [
+     "TCombobox",
+     "wait",
+     [
+      "key_tap",
+      "key_down",
+      "key_up",
+      "key_combo",
+      "type_text",
+      "mouse_click",
+      "mouse_down",
+      "mouse_up",
+      "mouse_move",
+      "mouse_wheel",
+      "wait",
+      "loop_start",
+      "loop_end"
+     ]
+    ],
+    [
+     "Label",
+     "Delay (ms):"
+    ],
+    [
+     "Entry",
+     "750"
+    ],
+    [
+     "Label",
+     "Jitter (±ms):"
+    ],
+    [
+     "Entry",
+     "25"
+    ],
+    [
+     "Label",
+     ""
+    ],
+    [
+     "Button",
+     "Save Step"
+    ],
+    [
+     "Button",
+     "Cancel"
+    ]
+   ]
+  },
+  "result": {
+   "type": "wait",
+   "ms": 750,
+   "jitter_ms": 25
+  }
+ },
+ "pick_ok": {
+  "steps": [
+   [
+    [
+     "click",
+     "+ Pick Point"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "mouse_click",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Button:"
+      ],
+      [
+       "TCombobox",
+       "left",
+       [
+        "left",
+        "right",
+        "middle"
+       ]
+      ],
+      [
+       "Label",
+       "Clicks / Hold:"
+      ],
+      [
+       "Entry",
+       "1"
+      ],
+      [
+       "Label",
+       "Hold ms:"
+      ],
+      [
+       "Entry",
+       "0"
+      ],
+      [
+       "Label",
+       "Pixel (x, y):"
+      ],
+      [
+       "Entry",
+       "120"
+      ],
+      [
+       "Entry",
+       "340"
+      ],
+      [
+       "Button",
+       "+ Pick Point"
+      ],
+      [
+       "Label",
+       "Rel (0..1):"
+      ],
+      [
+       "Entry",
+       "0.1235"
+      ],
+      [
+       "Entry",
+       "0.9877"
+      ],
+      [
+       "Label",
+       "Picked (120, 340) [0.12, 0.99]"
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "wait_pick"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "mouse_click",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Button:"
+      ],
+      [
+       "TCombobox",
+       "left",
+       [
+        "left",
+        "right",
+        "middle"
+       ]
+      ],
+      [
+       "Label",
+       "Clicks / Hold:"
+      ],
+      [
+       "Entry",
+       "1"
+      ],
+      [
+       "Label",
+       "Hold ms:"
+      ],
+      [
+       "Entry",
+       "0"
+      ],
+      [
+       "Label",
+       "Pixel (x, y):"
+      ],
+      [
+       "Entry",
+       "120"
+      ],
+      [
+       "Entry",
+       "340"
+      ],
+      [
+       "Button",
+       "+ Pick Point"
+      ],
+      [
+       "Label",
+       "Rel (0..1):"
+      ],
+      [
+       "Entry",
+       "0.1235"
+      ],
+      [
+       "Entry",
+       "0.9877"
+      ],
+      [
+       "Label",
+       "Picked (120, 340) [0.12, 0.99]"
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "click",
+     "Save Step"
+    ],
+    {
+     "open": false
+    }
+   ]
+  ],
+  "start": {
+   "open": true,
+   "viewable": true,
+   "widgets": [
+    [
+     "Label",
+     "Action:"
+    ],
+    [
+     "TCombobox",
+     "mouse_click",
+     [
+      "key_tap",
+      "key_down",
+      "key_up",
+      "key_combo",
+      "type_text",
+      "mouse_click",
+      "mouse_down",
+      "mouse_up",
+      "mouse_move",
+      "mouse_wheel",
+      "wait",
+      "loop_start",
+      "loop_end"
+     ]
+    ],
+    [
+     "Label",
+     "Button:"
+    ],
+    [
+     "TCombobox",
+     "left",
+     [
+      "left",
+      "right",
+      "middle"
+     ]
+    ],
+    [
+     "Label",
+     "Clicks / Hold:"
+    ],
+    [
+     "Entry",
+     "1"
+    ],
+    [
+     "Label",
+     "Hold ms:"
+    ],
+    [
+     "Entry",
+     "0"
+    ],
+    [
+     "Label",
+     "Pixel (x, y):"
+    ],
+    [
+     "Entry",
+     "1"
+    ],
+    [
+     "Entry",
+     "2"
+    ],
+    [
+     "Button",
+     "+ Pick Point"
+    ],
+    [
+     "Label",
+     "Rel (0..1):"
+    ],
+    [
+     "Entry",
+     "0.1"
+    ],
+    [
+     "Entry",
+     "0.2"
+    ],
+    [
+     "Label",
+     ""
+    ],
+    [
+     "Button",
+     "Save Step"
+    ],
+    [
+     "Button",
+     "Cancel"
+    ]
+   ]
+  },
+  "result": {
+   "type": "mouse_click",
+   "x": 120,
+   "y": 340,
+   "rx": 0.1235,
+   "ry": 0.9877,
+   "button": "left",
+   "clicks": 1,
+   "hold_ms": 0
+  }
+ },
+ "pick_cancelled": {
+  "steps": [
+   [
+    [
+     "click",
+     "+ Pick Point"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "mouse_move",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Pixel (x, y):"
+      ],
+      [
+       "Entry",
+       "1"
+      ],
+      [
+       "Entry",
+       "2"
+      ],
+      [
+       "Button",
+       "+ Pick Point"
+      ],
+      [
+       "Label",
+       "Rel (0..1):"
+      ],
+      [
+       "Entry",
+       "0.1"
+      ],
+      [
+       "Entry",
+       "0.2"
+      ],
+      [
+       "Label",
+       "Pick cancelled or timed out."
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "wait_pick"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "mouse_move",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Pixel (x, y):"
+      ],
+      [
+       "Entry",
+       "1"
+      ],
+      [
+       "Entry",
+       "2"
+      ],
+      [
+       "Button",
+       "+ Pick Point"
+      ],
+      [
+       "Label",
+       "Rel (0..1):"
+      ],
+      [
+       "Entry",
+       "0.1"
+      ],
+      [
+       "Entry",
+       "0.2"
+      ],
+      [
+       "Label",
+       "Pick cancelled or timed out."
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "click",
+     "Save Step"
+    ],
+    {
+     "open": false
+    }
+   ]
+  ],
+  "start": {
+   "open": true,
+   "viewable": true,
+   "widgets": [
+    [
+     "Label",
+     "Action:"
+    ],
+    [
+     "TCombobox",
+     "mouse_move",
+     [
+      "key_tap",
+      "key_down",
+      "key_up",
+      "key_combo",
+      "type_text",
+      "mouse_click",
+      "mouse_down",
+      "mouse_up",
+      "mouse_move",
+      "mouse_wheel",
+      "wait",
+      "loop_start",
+      "loop_end"
+     ]
+    ],
+    [
+     "Label",
+     "Pixel (x, y):"
+    ],
+    [
+     "Entry",
+     "1"
+    ],
+    [
+     "Entry",
+     "2"
+    ],
+    [
+     "Button",
+     "+ Pick Point"
+    ],
+    [
+     "Label",
+     "Rel (0..1):"
+    ],
+    [
+     "Entry",
+     "0.1"
+    ],
+    [
+     "Entry",
+     "0.2"
+    ],
+    [
+     "Label",
+     ""
+    ],
+    [
+     "Button",
+     "Save Step"
+    ],
+    [
+     "Button",
+     "Cancel"
+    ]
+   ]
+  },
+  "result": {
+   "type": "mouse_move",
+   "x": 1,
+   "y": 2,
+   "rx": 0.1,
+   "ry": 0.2
+  }
+ },
+ "pick_raises": {
+  "steps": [
+   [
+    [
+     "click",
+     "+ Pick Point"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "mouse_wheel",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Wheel Delta:"
+      ],
+      [
+       "Entry",
+       "120"
+      ],
+      [
+       "Label",
+       "(+120 up / -120 down)"
+      ],
+      [
+       "Label",
+       "Pixel (x, y):"
+      ],
+      [
+       "Entry",
+       "1"
+      ],
+      [
+       "Entry",
+       "2"
+      ],
+      [
+       "Button",
+       "+ Pick Point"
+      ],
+      [
+       "Label",
+       "Rel (0..1):"
+      ],
+      [
+       "Entry",
+       "0.1"
+      ],
+      [
+       "Entry",
+       "0.2"
+      ],
+      [
+       "Label",
+       "Pick cancelled or timed out."
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "wait_pick"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "mouse_wheel",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Wheel Delta:"
+      ],
+      [
+       "Entry",
+       "120"
+      ],
+      [
+       "Label",
+       "(+120 up / -120 down)"
+      ],
+      [
+       "Label",
+       "Pixel (x, y):"
+      ],
+      [
+       "Entry",
+       "1"
+      ],
+      [
+       "Entry",
+       "2"
+      ],
+      [
+       "Button",
+       "+ Pick Point"
+      ],
+      [
+       "Label",
+       "Rel (0..1):"
+      ],
+      [
+       "Entry",
+       "0.1"
+      ],
+      [
+       "Entry",
+       "0.2"
+      ],
+      [
+       "Label",
+       "Pick cancelled or timed out."
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "click",
+     "Cancel"
+    ],
+    {
+     "open": false
+    }
+   ]
+  ],
+  "start": {
+   "open": true,
+   "viewable": true,
+   "widgets": [
+    [
+     "Label",
+     "Action:"
+    ],
+    [
+     "TCombobox",
+     "mouse_wheel",
+     [
+      "key_tap",
+      "key_down",
+      "key_up",
+      "key_combo",
+      "type_text",
+      "mouse_click",
+      "mouse_down",
+      "mouse_up",
+      "mouse_move",
+      "mouse_wheel",
+      "wait",
+      "loop_start",
+      "loop_end"
+     ]
+    ],
+    [
+     "Label",
+     "Wheel Delta:"
+    ],
+    [
+     "Entry",
+     "120"
+    ],
+    [
+     "Label",
+     "(+120 up / -120 down)"
+    ],
+    [
+     "Label",
+     "Pixel (x, y):"
+    ],
+    [
+     "Entry",
+     "1"
+    ],
+    [
+     "Entry",
+     "2"
+    ],
+    [
+     "Button",
+     "+ Pick Point"
+    ],
+    [
+     "Label",
+     "Rel (0..1):"
+    ],
+    [
+     "Entry",
+     "0.1"
+    ],
+    [
+     "Entry",
+     "0.2"
+    ],
+    [
+     "Label",
+     ""
+    ],
+    [
+     "Button",
+     "Save Step"
+    ],
+    [
+     "Button",
+     "Cancel"
+    ]
+   ]
+  },
+  "result": null
+ },
+ "pick_no_window": {
+  "steps": [
+   [
+    [
+     "click",
+     "+ Pick Point"
+    ],
+    {
+     "open": true,
+     "viewable": true,
+     "widgets": [
+      [
+       "Label",
+       "Action:"
+      ],
+      [
+       "TCombobox",
+       "mouse_down",
+       [
+        "key_tap",
+        "key_down",
+        "key_up",
+        "key_combo",
+        "type_text",
+        "mouse_click",
+        "mouse_down",
+        "mouse_up",
+        "mouse_move",
+        "mouse_wheel",
+        "wait",
+        "loop_start",
+        "loop_end"
+       ]
+      ],
+      [
+       "Label",
+       "Button:"
+      ],
+      [
+       "TCombobox",
+       "right",
+       [
+        "left",
+        "right",
+        "middle"
+       ]
+      ],
+      [
+       "Label",
+       "Pixel (x, y):"
+      ],
+      [
+       "Entry",
+       "1"
+      ],
+      [
+       "Entry",
+       "2"
+      ],
+      [
+       "Button",
+       "+ Pick Point"
+      ],
+      [
+       "Label",
+       "Rel (0..1):"
+      ],
+      [
+       "Entry",
+       "0.1"
+      ],
+      [
+       "Entry",
+       "0.2"
+      ],
+      [
+       "Label",
+       "No visible Roblox window found to pick a point."
+      ],
+      [
+       "Button",
+       "Save Step"
+      ],
+      [
+       "Button",
+       "Cancel"
+      ]
+     ]
+    }
+   ],
+   [
+    [
+     "click",
+     "Cancel"
+    ],
+    {
+     "open": false
+    }
+   ]
+  ],
+  "start": {
+   "open": true,
+   "viewable": true,
+   "widgets": [
+    [
+     "Label",
+     "Action:"
+    ],
+    [
+     "TCombobox",
+     "mouse_down",
+     [
+      "key_tap",
+      "key_down",
+      "key_up",
+      "key_combo",
+      "type_text",
+      "mouse_click",
+      "mouse_down",
+      "mouse_up",
+      "mouse_move",
+      "mouse_wheel",
+      "wait",
+      "loop_start",
+      "loop_end"
+     ]
+    ],
+    [
+     "Label",
+     "Button:"
+    ],
+    [
+     "TCombobox",
+     "right",
+     [
+      "left",
+      "right",
+      "middle"
+     ]
+    ],
+    [
+     "Label",
+     "Pixel (x, y):"
+    ],
+    [
+     "Entry",
+     "1"
+    ],
+    [
+     "Entry",
+     "2"
+    ],
+    [
+     "Button",
+     "+ Pick Point"
+    ],
+    [
+     "Label",
+     "Rel (0..1):"
+    ],
+    [
+     "Entry",
+     "0.1"
+    ],
+    [
+     "Entry",
+     "0.2"
+    ],
+    [
+     "Label",
+     ""
+    ],
+    [
+     "Button",
+     "Save Step"
+    ],
+    [
+     "Button",
+     "Cancel"
+    ]
+   ]
+  },
+  "result": null
+ }
+}

@@ -2,6 +2,8 @@
 
 import tkinter as tk
 
+from app.config import THEME
+
 
 def _attach_universal_clipboard_shortcuts(widget, read_only: bool = False):
     """
@@ -67,9 +69,25 @@ def install_global_entry_shortcuts(root: tk.Misc):
 def _attach_entry_context_menu(entry: tk.Entry, read_only: bool = False):
     """Add right-click Copy / Paste / Cut / Select All menu to a tk.Entry."""
     _attach_universal_clipboard_shortcuts(entry, read_only=read_only)
-    menu = tk.Menu(entry, tearoff=0, bg="#252530", fg="#ffffff", activebackground="#2563eb", activeforeground="#ffffff")
+    menu = tk.Menu(
+        entry,
+        tearoff=0,
+        bg=THEME["surface"],
+        fg=THEME["fg"],
+        activebackground=THEME["blue"],
+        activeforeground=THEME["white"],
+    )
+
+    def _is_hidden() -> bool:
+        """A password/cookie field (show="*"): its real text must never reach the clipboard."""
+        try:
+            return bool(entry.cget("show"))
+        except tk.TclError:
+            return True
 
     def copy_text():
+        if _is_hidden():
+            return
         try:
             if entry.selection_present():
                 text = entry.selection_get()
@@ -85,14 +103,35 @@ def _attach_entry_context_menu(entry: tk.Entry, read_only: bool = False):
         entry.selection_range(0, "end")
         entry.icursor("end")
 
+    def _is_editable() -> bool:
+        try:
+            return str(entry.cget("state")) not in ("readonly", "disabled")
+        except tk.TclError:
+            return False
+
     menu.add_command(label="Copy", command=copy_text)
+    copy_idx = menu.index("end")
+    cut_idx = None
+    paste_idx = None
     if not read_only:
-        menu.add_command(label="Cut", command=lambda: entry.event_generate("<<Cut>>"))
-        menu.add_command(label="Paste", command=lambda: entry.event_generate("<<Paste>>"))
+        menu.add_command(
+            label="Cut",
+            command=lambda: entry.event_generate("<<Cut>>") if _is_editable() and not _is_hidden() else None,
+        )
+        cut_idx = menu.index("end")
+        menu.add_command(label="Paste", command=lambda: entry.event_generate("<<Paste>>") if _is_editable() else None)
+        paste_idx = menu.index("end")
     menu.add_separator()
     menu.add_command(label="Select All", command=select_all)
 
     def show_menu(event):
+        editable = _is_editable()
+        hidden = _is_hidden()
+        menu.entryconfigure(copy_idx, state="disabled" if hidden else "normal")
+        if cut_idx is not None:
+            menu.entryconfigure(cut_idx, state="normal" if editable and not hidden else "disabled")
+        if paste_idx is not None:
+            menu.entryconfigure(paste_idx, state="normal" if editable else "disabled")
         entry.focus_set()
         menu.tk_popup(event.x_root, event.y_root)
 

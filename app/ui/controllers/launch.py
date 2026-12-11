@@ -1,5 +1,6 @@
 """Launching, stopping and closing Roblox clients for selected accounts."""
 
+import logging
 import threading
 import time
 from tkinter import messagebox
@@ -13,7 +14,9 @@ from app.services.launcher_service import (
     snapshot_launch_options,
 )
 from app.system.win_utils import scan_session
+from app.ui.theme import set_btn_colors
 
+logger = logging.getLogger(__name__)
 
 class LaunchMixin:
     """Mixin for RobloxLauncherApp. Relies on attributes set in RobloxLauncherApp.__init__."""
@@ -36,14 +39,16 @@ class LaunchMixin:
 
     def _set_launch_button_state(self, launching: bool):
         if launching:
-            self.launch_all_btn.configure(
+            set_btn_colors(
+                self.launch_all_btn,
+                THEME["red"],
                 text="■" if self._mini_mode else "■ Stop",
-                bg=THEME["red"],
             )
         else:
-            self.launch_all_btn.configure(
+            set_btn_colors(
+                self.launch_all_btn,
+                THEME["green"],
                 text="▶" if self._mini_mode else "▶ Launch",
-                bg=THEME["green"],
             )
 
     def _start_batch_launch(self):
@@ -65,55 +70,83 @@ class LaunchMixin:
         if not sel:
             messagebox.showwarning("No Selection", "Select one or more accounts to close.", parent=self)
             return
-        total_closed = 0
-        closed_names = []
-        not_found_names = []
+        if getattr(self, "_close_busy", False):
+            return  # a Close Selected is already running
+        # Snapshot on the Tk thread; the worker only reads this, never Tk or self.accounts.
+        jobs = [
+            (
+                acc,
+                acc.get("username", "Unknown"),
+                str(acc.get("user_id") or ""),
+                acc.get("_tracker_id") or "",
+                list(acc.get("_pids") or []),
+                acc.get("cookie") or "",
+            )
+            for acc in (self.accounts[i] for i in sel if 0 <= i < len(self.accounts))
+        ]
+        self._close_busy = True
+        self._set_status(f"Closing {len(jobs)} account(s)…")
 
-        with scan_session(self.win_utils):
-            for idx in sel:
-                acc = self.accounts[idx]
-                uname = acc.get("username", "Unknown")
-                uid = str(acc.get("user_id") or "")
-                tracker_id = acc.get("_tracker_id") or ""
-                tracked_pids = acc.get("_pids") or []
+        def worker():
+            # The user-id lookup is a network call (up to 15 s), so it must not run on the Tk thread.
+            results = []  # (acc, uname, resolved_uid, closed_pids)
+            lookup_errors = []
+            total_closed = 0
+            try:
+                with scan_session(self.win_utils):
+                    for acc, uname, uid, tracker_id, tracked_pids, cookie in jobs:
+                        resolved_uid = ""
+                        candidate_pids = self.win_utils.find_roblox_pids_for_account(
+                            tracked_pids=tracked_pids, tracker_id=tracker_id, user_id=uid
+                        )
+                        if not candidate_pids and not uid and cookie:
+                            try:
+                                info = RobloxAPI.get_authenticated_user(cookie)
+                                resolved_uid = str(info.get("id") or "")
+                            except Exception as e:
+                                lookup_errors.append(f"{uname}: {e}")
+                            if resolved_uid:
+                                candidate_pids = self.win_utils.find_roblox_pids_for_account(
+                                    tracked_pids=tracked_pids, tracker_id=tracker_id, user_id=resolved_uid
+                                )
+                        closed = (
+                            self.win_utils.close_roblox_pids_graceful(candidate_pids, cleanup_tray=False)
+                            if candidate_pids
+                            else []
+                        )
+                        total_closed += len(closed or [])
+                        results.append((acc, uname, resolved_uid, closed or []))
+                if total_closed > 0:
+                    self.win_utils.cleanup_idle_tray_roblox()
+            finally:
+                try:
+                    self.after(0, lambda: self._finish_close(results, lookup_errors, total_closed))
+                except RuntimeError:  # app already closed
+                    pass
 
-                candidate_pids = self.win_utils.find_roblox_pids_for_account(
-                    tracked_pids=tracked_pids,
-                    tracker_id=tracker_id,
-                    user_id=uid,
-                )
+        threading.Thread(target=worker, daemon=True, name="CloseSelected").start()
 
-                if not candidate_pids and not uid and acc.get("cookie"):
-                    try:
-                        info = RobloxAPI.get_authenticated_user(acc["cookie"])
-                        uid = str(info.get("id") or "")
-                        if uid:
-                            acc["user_id"] = uid
-                            self._save_accounts()
-                            candidate_pids = self.win_utils.find_roblox_pids_for_account(
-                                tracked_pids=tracked_pids,
-                                tracker_id=tracker_id,
-                                user_id=uid,
-                            )
-                    except Exception:
-                        pass
-
-                if candidate_pids:
-                    closed = self.win_utils.close_roblox_pids_graceful(candidate_pids, cleanup_tray=False)
-                    if closed:
-                        total_closed += len(closed)
-                        closed_names.append(uname)
-                        acc["_pids"] = []
-                        acc["_was_launched"] = False
-                        acc["_status"] = "Closed"
-                    else:
-                        not_found_names.append(uname)
-                else:
-                    not_found_names.append(uname)
-
-        if total_closed > 0:
-            self.win_utils.cleanup_idle_tray_roblox()
-
+    def _finish_close(self, results, lookup_errors, total_closed):
+        """Apply Close Selected results on the Tk thread."""
+        self._close_busy = False
+        live = {id(a) for a in self.accounts}
+        closed_names, not_found_names = [], []
+        uid_resolved = False
+        for acc, uname, resolved_uid, closed in results:
+            if resolved_uid and id(acc) in live and not acc.get("user_id"):
+                acc["user_id"] = resolved_uid
+                uid_resolved = True
+            if closed:
+                closed_names.append(uname)
+                acc["_pids"] = []
+                acc["_was_launched"] = False
+                acc["_status"] = "Closed"
+            else:
+                not_found_names.append(uname)
+        for err in lookup_errors:
+            self._append_log(f"Could not look up user ID for {err}")
+        if uid_resolved:
+            self._save_accounts()
         self._refresh_table()
         if total_closed > 0:
             msg = f"Closed {total_closed} Roblox client(s) for: {', '.join(closed_names)}"
@@ -147,71 +180,95 @@ class LaunchMixin:
         # stays owned by the main thread and worker() never touches Tk variables.
         prepare_launch_environment(self, opts=opts)
 
+        # Keep the account dicts, not their row numbers: the user can remove rows while the batch
+        # waits between accounts, which would shift every later index onto a different account.
+        targets = [self.accounts[i] for i in indices if 0 <= i < len(self.accounts)]
+
         def worker():
             with self._launch_lock:
-                total = len(indices)
+                total = len(targets)
                 errors = 0
                 used_shuffle_jobs = set()
-
-                for pos, idx in enumerate(indices, start=1):
-                    if self.stop_flag:
-                        self._set_status("Batch launch stopped by user.", log=True)
-                        break
-                    if idx >= len(self.accounts):
-                        continue
-                    acc = self.accounts[idx]
-                    acc["_status"] = "Launching..."
-                    self._set_status(f"[{pos}/{total}] Launching {acc['username']}...", log=True)
-                    self.after(0, self._refresh_table)
-
-                    launch_elapsed = 0.0
-                    try:
-                        ok, launch_elapsed, details = launch_single_account(
-                            self,
-                            acc,
-                            override_target=override_target,
-                            override_job_id=override_job_id,
-                            follow_user_id=follow_user_id,
-                            used_shuffle_jobs=used_shuffle_jobs,
-                            allow_shuffle=not bool(override_job_id),
-                            log_prefix=f"[{pos}/{total}] ",
-                            opts=opts,
-                        )
-                        if ok:
-                            self._append_log(f"[{pos}/{total}] Launched {acc['username']} ({details})")
-                        else:
-                            self._append_log(f"[{pos}/{total}] Skipped {acc['username']}: {details}")
-                            self.after(0, self._refresh_table)
+                try:
+                    for pos, acc in enumerate(targets, start=1):
+                        if self.stop_flag:
+                            self._set_status("Batch launch stopped by user.", log=True)
+                            break
+                        uname = acc.get("username", "Unknown")
+                        if not any(a is acc for a in list(self.accounts)):
+                            self._append_log(f"[{pos}/{total}] Skipped {uname}: removed from the list.")
                             continue
-                    except Exception as e:
+                        acc["_status"] = "Launching..."
+                        self._set_status(f"[{pos}/{total}] Launching {uname}...", log=True)
+                        self.after(0, self._refresh_table)
+
+                        launch_elapsed = 0.0
+                        try:
+                            ok, launch_elapsed, details = launch_single_account(
+                                self,
+                                acc,
+                                override_target=override_target,
+                                override_job_id=override_job_id,
+                                follow_user_id=follow_user_id,
+                                used_shuffle_jobs=used_shuffle_jobs,
+                                allow_shuffle=not bool(override_job_id),
+                                log_prefix=f"[{pos}/{total}] ",
+                                opts=opts,
+                            )
+                            if ok:
+                                self._append_log(f"[{pos}/{total}] Launched {uname} ({details})")
+                            else:
+                                self._append_log(f"[{pos}/{total}] Skipped {uname}: {details}")
+                                self.after(0, self._refresh_table)
+                                continue
+                        except Exception as e:
+                            errors += 1
+                            acc["_status"] = f"Error: {str(e)[:40]}"
+                            self._set_status(f"Error on {uname}: {e}", log=True)
+
+                        self.after(0, self._refresh_table)
+
+                        if pos < total and not self.stop_flag:
+                            remaining_wait = max(1, int(round(delay - launch_elapsed)))
+                            for sec in range(remaining_wait, 0, -1):
+                                if self.stop_flag:
+                                    break
+                                self._set_status(f"[{pos}/{total}] Waiting {sec}s before next account...", log=False)
+                                time.sleep(1)
+                            if opts["auto_min"] and not self._launch_step("Auto-minimize", self.win_utils.minimize_all_roblox):
+                                errors += 1
+
+                    if not self.stop_flag and not self._launch_step(
+                        "Post-launch tasks", lambda: run_post_launch_tasks(self, opts, check_stop=True)
+                    ):
                         errors += 1
-                        acc["_status"] = f"Error: {str(e)[:40]}"
-                        self._set_status(f"Error on {acc['username']}: {e}", log=True)
+                finally:
+                    # Always release the launch state, or the button stays on Stop and the Watcher
+                    # skips every cycle until the app restarts. An unexpected error still reaches
+                    # error.log through threading.excepthook.
+                    self.is_launching = False
+                    try:
+                        self.after(0, lambda: self._set_launch_button_state(False))
+                    except RuntimeError:  # app already closed
+                        pass
 
-                    self.after(0, self._refresh_table)
-
-                    if pos < total and not self.stop_flag:
-                        remaining_wait = max(1, int(round(delay - launch_elapsed)))
-                        for sec in range(remaining_wait, 0, -1):
-                            if self.stop_flag:
-                                break
-                            self._set_status(f"[{pos}/{total}] Waiting {sec}s before next account...", log=False)
-                            time.sleep(1)
-                        if opts["auto_min"]:
-                            self.win_utils.minimize_all_roblox()
-
-                if not self.stop_flag:
-                    run_post_launch_tasks(self, opts, check_stop=True)
-
-                self.is_launching = False
-                self.after(0, lambda: self._set_launch_button_state(False))
                 if not self.stop_flag:
                     summary = f"Finished launching {total} account(s)."
                     if errors:
                         summary += f" ({errors} error(s) — see Log)"
                     self._set_status(summary, log=True)
 
-        threading.Thread(target=worker, daemon=True).start()
+        threading.Thread(target=worker, daemon=True, name="BatchLaunch").start()
+
+    def _launch_step(self, label: str, fn) -> bool:
+        """Run a non-essential batch step (minimize, post-launch); log a failure instead of aborting."""
+        try:
+            fn()
+            return True
+        except Exception as e:
+            logger.exception("%s failed during batch launch", label)
+            self._append_log(f"{label} failed: {e} (details in error.log)")
+            return False
 
     def _stop_launch(self):
         self.stop_flag = True

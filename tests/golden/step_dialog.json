@@ -1,0 +1,2123 @@
+{
+ "edit/key_tap": {
+  "title": "Edit Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "key_tap",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Key:"
+   ],
+   [
+    "Entry",
+    "E"
+   ],
+   [
+    "Button",
+    "Capture"
+   ],
+   [
+    "Label",
+    "Hold (ms):"
+   ],
+   [
+    "Entry",
+    "55"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "key_tap",
+   "key": "E",
+   "hold_ms": 55
+  }
+ },
+ "add/key_tap": {
+  "title": "Add Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "key_tap",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Key:"
+   ],
+   [
+    "Entry",
+    "Space"
+   ],
+   [
+    "Button",
+    "Capture"
+   ],
+   [
+    "Label",
+    "Hold (ms):"
+   ],
+   [
+    "Entry",
+    "40"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "key_tap",
+   "key": "Space",
+   "hold_ms": 40
+  }
+ },
+ "edit/key_down": {
+  "title": "Edit Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "key_down",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Key:"
+   ],
+   [
+    "Entry",
+    "W"
+   ],
+   [
+    "Button",
+    "Capture"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "key_down",
+   "key": "W"
+  }
+ },
+ "add/key_down": {
+  "title": "Add Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "key_down",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Key:"
+   ],
+   [
+    "Entry",
+    "Space"
+   ],
+   [
+    "Button",
+    "Capture"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "key_down",
+   "key": "Space"
+  }
+ },
+ "edit/key_up": {
+  "title": "Edit Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "key_up",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Key:"
+   ],
+   [
+    "Entry",
+    "W"
+   ],
+   [
+    "Button",
+    "Capture"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "key_up",
+   "key": "W"
+  }
+ },
+ "add/key_up": {
+  "title": "Add Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "key_up",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Key:"
+   ],
+   [
+    "Entry",
+    "Space"
+   ],
+   [
+    "Button",
+    "Capture"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "key_up",
+   "key": "Space"
+  }
+ },
+ "edit/key_combo": {
+  "title": "Edit Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "key_combo",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Keys (+):"
+   ],
+   [
+    "Entry",
+    "Ctrl+Shift+S"
+   ],
+   [
+    "Button",
+    "Add Key"
+   ],
+   [
+    "Label",
+    "Hold (ms):"
+   ],
+   [
+    "Entry",
+    "30"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "key_combo",
+   "keys": [
+    "Ctrl",
+    "Shift",
+    "S"
+   ],
+   "hold_ms": 30
+  }
+ },
+ "add/key_combo": {
+  "title": "Add Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "key_combo",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Keys (+):"
+   ],
+   [
+    "Entry",
+    "Ctrl+C"
+   ],
+   [
+    "Button",
+    "Add Key"
+   ],
+   [
+    "Label",
+    "Hold (ms):"
+   ],
+   [
+    "Entry",
+    "40"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "key_combo",
+   "keys": [
+    "Ctrl",
+    "C"
+   ],
+   "hold_ms": 40
+  }
+ },
+ "edit/type_text": {
+  "title": "Edit Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "type_text",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Text:"
+   ],
+   [
+    "Entry",
+    "Hello ก"
+   ],
+   [
+    "Label",
+    "Interval (ms):"
+   ],
+   [
+    "Entry",
+    "15"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "type_text",
+   "text": "Hello ก",
+   "interval_ms": 15
+  }
+ },
+ "add/type_text": {
+  "title": "Add Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "type_text",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Text:"
+   ],
+   [
+    "Entry",
+    ""
+   ],
+   [
+    "Label",
+    "Interval (ms):"
+   ],
+   [
+    "Entry",
+    "20"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "type_text",
+   "text": "",
+   "interval_ms": 20
+  }
+ },
+ "edit/mouse_click": {
+  "title": "Edit Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "mouse_click",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Button:"
+   ],
+   [
+    "TCombobox",
+    "right",
+    [
+     "left",
+     "right",
+     "middle"
+    ]
+   ],
+   [
+    "Label",
+    "Clicks / Hold:"
+   ],
+   [
+    "Entry",
+    "2"
+   ],
+   [
+    "Label",
+    "Hold ms:"
+   ],
+   [
+    "Entry",
+    "20"
+   ],
+   [
+    "Label",
+    "Pixel (x, y):"
+   ],
+   [
+    "Entry",
+    "12"
+   ],
+   [
+    "Entry",
+    "34"
+   ],
+   [
+    "Label",
+    "Rel (0..1):"
+   ],
+   [
+    "Entry",
+    "0.25"
+   ],
+   [
+    "Entry",
+    "0.75"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "mouse_click",
+   "x": 12,
+   "y": 34,
+   "rx": 0.25,
+   "ry": 0.75,
+   "button": "right",
+   "clicks": 2,
+   "hold_ms": 20
+  }
+ },
+ "add/mouse_click": {
+  "title": "Add Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "mouse_click",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Button:"
+   ],
+   [
+    "TCombobox",
+    "left",
+    [
+     "left",
+     "right",
+     "middle"
+    ]
+   ],
+   [
+    "Label",
+    "Clicks / Hold:"
+   ],
+   [
+    "Entry",
+    "1"
+   ],
+   [
+    "Label",
+    "Hold ms:"
+   ],
+   [
+    "Entry",
+    "40"
+   ],
+   [
+    "Label",
+    "Pixel (x, y):"
+   ],
+   [
+    "Entry",
+    "400"
+   ],
+   [
+    "Entry",
+    "300"
+   ],
+   [
+    "Label",
+    "Rel (0..1):"
+   ],
+   [
+    "Entry",
+    "0.5"
+   ],
+   [
+    "Entry",
+    "0.5"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "mouse_click",
+   "x": 400,
+   "y": 300,
+   "rx": 0.5,
+   "ry": 0.5,
+   "button": "left",
+   "clicks": 1,
+   "hold_ms": 40
+  }
+ },
+ "edit/mouse_down": {
+  "title": "Edit Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "mouse_down",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Button:"
+   ],
+   [
+    "TCombobox",
+    "middle",
+    [
+     "left",
+     "right",
+     "middle"
+    ]
+   ],
+   [
+    "Label",
+    "Pixel (x, y):"
+   ],
+   [
+    "Entry",
+    "5"
+   ],
+   [
+    "Entry",
+    "6"
+   ],
+   [
+    "Label",
+    "Rel (0..1):"
+   ],
+   [
+    "Entry",
+    "0.1"
+   ],
+   [
+    "Entry",
+    "0.2"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "mouse_down",
+   "x": 5,
+   "y": 6,
+   "rx": 0.1,
+   "ry": 0.2,
+   "button": "middle"
+  }
+ },
+ "add/mouse_down": {
+  "title": "Add Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "mouse_down",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Button:"
+   ],
+   [
+    "TCombobox",
+    "left",
+    [
+     "left",
+     "right",
+     "middle"
+    ]
+   ],
+   [
+    "Label",
+    "Pixel (x, y):"
+   ],
+   [
+    "Entry",
+    "400"
+   ],
+   [
+    "Entry",
+    "300"
+   ],
+   [
+    "Label",
+    "Rel (0..1):"
+   ],
+   [
+    "Entry",
+    "0.5"
+   ],
+   [
+    "Entry",
+    "0.5"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "mouse_down",
+   "x": 400,
+   "y": 300,
+   "rx": 0.5,
+   "ry": 0.5,
+   "button": "left"
+  }
+ },
+ "edit/mouse_up": {
+  "title": "Edit Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "mouse_up",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Button:"
+   ],
+   [
+    "TCombobox",
+    "left",
+    [
+     "left",
+     "right",
+     "middle"
+    ]
+   ],
+   [
+    "Label",
+    "Pixel (x, y):"
+   ],
+   [
+    "Entry",
+    "7"
+   ],
+   [
+    "Entry",
+    "8"
+   ],
+   [
+    "Label",
+    "Rel (0..1):"
+   ],
+   [
+    "Entry",
+    "0.3"
+   ],
+   [
+    "Entry",
+    "0.4"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "mouse_up",
+   "x": 7,
+   "y": 8,
+   "rx": 0.3,
+   "ry": 0.4,
+   "button": "left"
+  }
+ },
+ "add/mouse_up": {
+  "title": "Add Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "mouse_up",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Button:"
+   ],
+   [
+    "TCombobox",
+    "left",
+    [
+     "left",
+     "right",
+     "middle"
+    ]
+   ],
+   [
+    "Label",
+    "Pixel (x, y):"
+   ],
+   [
+    "Entry",
+    "400"
+   ],
+   [
+    "Entry",
+    "300"
+   ],
+   [
+    "Label",
+    "Rel (0..1):"
+   ],
+   [
+    "Entry",
+    "0.5"
+   ],
+   [
+    "Entry",
+    "0.5"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "mouse_up",
+   "x": 400,
+   "y": 300,
+   "rx": 0.5,
+   "ry": 0.5,
+   "button": "left"
+  }
+ },
+ "edit/mouse_move": {
+  "title": "Edit Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "mouse_move",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Pixel (x, y):"
+   ],
+   [
+    "Entry",
+    "9"
+   ],
+   [
+    "Entry",
+    "10"
+   ],
+   [
+    "Label",
+    "Rel (0..1):"
+   ],
+   [
+    "Entry",
+    "0.6"
+   ],
+   [
+    "Entry",
+    "0.7"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "mouse_move",
+   "x": 9,
+   "y": 10,
+   "rx": 0.6,
+   "ry": 0.7
+  }
+ },
+ "add/mouse_move": {
+  "title": "Add Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "mouse_move",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Pixel (x, y):"
+   ],
+   [
+    "Entry",
+    "400"
+   ],
+   [
+    "Entry",
+    "300"
+   ],
+   [
+    "Label",
+    "Rel (0..1):"
+   ],
+   [
+    "Entry",
+    "0.5"
+   ],
+   [
+    "Entry",
+    "0.5"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "mouse_move",
+   "x": 400,
+   "y": 300,
+   "rx": 0.5,
+   "ry": 0.5
+  }
+ },
+ "edit/mouse_wheel": {
+  "title": "Edit Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "mouse_wheel",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Wheel Delta:"
+   ],
+   [
+    "Entry",
+    "-240"
+   ],
+   [
+    "Label",
+    "(+120 up / -120 down)"
+   ],
+   [
+    "Label",
+    "Pixel (x, y):"
+   ],
+   [
+    "Entry",
+    "11"
+   ],
+   [
+    "Entry",
+    "12"
+   ],
+   [
+    "Label",
+    "Rel (0..1):"
+   ],
+   [
+    "Entry",
+    "0.5"
+   ],
+   [
+    "Entry",
+    "0.5"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "mouse_wheel",
+   "x": 11,
+   "y": 12,
+   "rx": 0.5,
+   "ry": 0.5,
+   "delta": -240
+  }
+ },
+ "add/mouse_wheel": {
+  "title": "Add Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "mouse_wheel",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Wheel Delta:"
+   ],
+   [
+    "Entry",
+    "120"
+   ],
+   [
+    "Label",
+    "(+120 up / -120 down)"
+   ],
+   [
+    "Label",
+    "Pixel (x, y):"
+   ],
+   [
+    "Entry",
+    "400"
+   ],
+   [
+    "Entry",
+    "300"
+   ],
+   [
+    "Label",
+    "Rel (0..1):"
+   ],
+   [
+    "Entry",
+    "0.5"
+   ],
+   [
+    "Entry",
+    "0.5"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "mouse_wheel",
+   "x": 400,
+   "y": 300,
+   "rx": 0.5,
+   "ry": 0.5,
+   "delta": 120
+  }
+ },
+ "edit/wait": {
+  "title": "Edit Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "wait",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Delay (ms):"
+   ],
+   [
+    "Entry",
+    "750"
+   ],
+   [
+    "Label",
+    "Jitter (±ms):"
+   ],
+   [
+    "Entry",
+    "25"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "wait",
+   "ms": 750,
+   "jitter_ms": 25
+  }
+ },
+ "add/wait": {
+  "title": "Add Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "wait",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Delay (ms):"
+   ],
+   [
+    "Entry",
+    "500"
+   ],
+   [
+    "Label",
+    "Jitter (±ms):"
+   ],
+   [
+    "Entry",
+    "0"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "wait",
+   "ms": 500,
+   "jitter_ms": 0
+  }
+ },
+ "edit/loop_start": {
+  "title": "Edit Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "loop_start",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Repeat count:"
+   ],
+   [
+    "Entry",
+    "4"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "loop_start",
+   "count": 4
+  }
+ },
+ "add/loop_start": {
+  "title": "Add Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "loop_start",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Repeat count:"
+   ],
+   [
+    "Entry",
+    "3"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "loop_start",
+   "count": 3
+  }
+ },
+ "edit/loop_end": {
+  "title": "Edit Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "loop_end",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Marks the end of the nearest open loop_start block."
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "loop_end"
+  }
+ },
+ "add/loop_end": {
+  "title": "Add Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "loop_end",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Marks the end of the nearest open loop_start block."
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "loop_end"
+  }
+ },
+ "edit/mouse_click_with_picker_target": {
+  "title": "Edit Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "mouse_click",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Button:"
+   ],
+   [
+    "TCombobox",
+    "right",
+    [
+     "left",
+     "right",
+     "middle"
+    ]
+   ],
+   [
+    "Label",
+    "Clicks / Hold:"
+   ],
+   [
+    "Entry",
+    "2"
+   ],
+   [
+    "Label",
+    "Hold ms:"
+   ],
+   [
+    "Entry",
+    "20"
+   ],
+   [
+    "Label",
+    "Pixel (x, y):"
+   ],
+   [
+    "Entry",
+    "12"
+   ],
+   [
+    "Entry",
+    "34"
+   ],
+   [
+    "Button",
+    "+ Pick Point"
+   ],
+   [
+    "Label",
+    "Rel (0..1):"
+   ],
+   [
+    "Entry",
+    "0.25"
+   ],
+   [
+    "Entry",
+    "0.75"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "mouse_click",
+   "x": 12,
+   "y": 34,
+   "rx": 0.25,
+   "ry": 0.75,
+   "button": "right",
+   "clicks": 2,
+   "hold_ms": 20
+  }
+ },
+ "edit/mouse_click_with_picker_no_target": {
+  "title": "Edit Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "mouse_click",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Button:"
+   ],
+   [
+    "TCombobox",
+    "right",
+    [
+     "left",
+     "right",
+     "middle"
+    ]
+   ],
+   [
+    "Label",
+    "Clicks / Hold:"
+   ],
+   [
+    "Entry",
+    "2"
+   ],
+   [
+    "Label",
+    "Hold ms:"
+   ],
+   [
+    "Entry",
+    "20"
+   ],
+   [
+    "Label",
+    "Pixel (x, y):"
+   ],
+   [
+    "Entry",
+    "12"
+   ],
+   [
+    "Entry",
+    "34"
+   ],
+   [
+    "Button",
+    "+ Pick Point"
+   ],
+   [
+    "Label",
+    "Rel (0..1):"
+   ],
+   [
+    "Entry",
+    "0.25"
+   ],
+   [
+    "Entry",
+    "0.75"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": {
+   "type": "mouse_click",
+   "x": 12,
+   "y": 34,
+   "rx": 0.25,
+   "ry": 0.75,
+   "button": "right",
+   "clicks": 2,
+   "hold_ms": 20
+  }
+ },
+ "edit/key_tap_invalid_hold": {
+  "title": "Edit Macro Step",
+  "widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "key_tap",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Key:"
+   ],
+   [
+    "Entry",
+    "E"
+   ],
+   [
+    "Button",
+    "Capture"
+   ],
+   [
+    "Label",
+    "Hold (ms):"
+   ],
+   [
+    "Entry",
+    "55"
+   ],
+   [
+    "Label",
+    ""
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "after_save_widgets": [
+   [
+    "Label",
+    "Action:"
+   ],
+   [
+    "TCombobox",
+    "key_tap",
+    [
+     "key_tap",
+     "key_down",
+     "key_up",
+     "key_combo",
+     "type_text",
+     "mouse_click",
+     "mouse_down",
+     "mouse_up",
+     "mouse_move",
+     "mouse_wheel",
+     "wait",
+     "loop_start",
+     "loop_end"
+    ]
+   ],
+   [
+    "Label",
+    "Key:"
+   ],
+   [
+    "Entry",
+    "E"
+   ],
+   [
+    "Button",
+    "Capture"
+   ],
+   [
+    "Label",
+    "Hold (ms):"
+   ],
+   [
+    "Entry",
+    "abc"
+   ],
+   [
+    "Label",
+    "invalid literal for int() with base 10: 'abc'"
+   ],
+   [
+    "Button",
+    "Save Step"
+   ],
+   [
+    "Button",
+    "Cancel"
+   ]
+  ],
+  "result": null
+ }
+}

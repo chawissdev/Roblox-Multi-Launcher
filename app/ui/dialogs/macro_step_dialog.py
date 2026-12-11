@@ -7,7 +7,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 
-from app.config import THEME
+from app.config import FONTS, THEME
 from app.core.macro_model import (
     MOD_ALT,
     MOD_CONTROL,
@@ -21,7 +21,7 @@ from app.core.macro_model import (
     parse_hotkey,
 )
 from app.system.win_utils import apply_dark_titlebar
-from app.ui.theme import make_btn, make_entry
+from app.ui.theme import center_dark_dialog, fit_dialog_height, make_btn, make_entry, set_btn_colors
 
 # Map Tk keysyms to canonical key names accepted by vk_from_name
 _TK_KEYSYM_MAP = {
@@ -122,22 +122,7 @@ def tk_event_to_hotkey(event) -> str | None:
 
 
 def _center_dialog(dlg: tk.Toplevel, parent) -> None:
-    dlg.update_idletasks()
-    dw = dlg.winfo_reqwidth()
-    dh = dlg.winfo_reqheight()
-    try:
-        if parent is not None and parent.winfo_viewable() and parent.winfo_width() > 1:
-            px = parent.winfo_rootx() + (parent.winfo_width() - dw) // 2
-            py = parent.winfo_rooty() + (parent.winfo_height() - dh) // 2
-        else:
-            px = (dlg.winfo_screenwidth() - dw) // 2
-            py = (dlg.winfo_screenheight() - dh) // 2
-        dlg.geometry(f"+{max(0, px)}+{max(0, py)}")
-    except tk.TclError:
-        pass
-    # Re-apply dark titlebar after geometry realization and first map so Windows repaints frame (C2)
-    apply_dark_titlebar(dlg)
-    dlg.bind("<Map>", lambda _e: apply_dark_titlebar(dlg), add="+")
+    center_dark_dialog(dlg, parent)
 
 
 def ask_macro_step(
@@ -147,124 +132,178 @@ def ask_macro_step(
     has_target_window=None,
 ) -> MacroStep | None:
     """Open a dark modal dialog to create or edit a MacroStep. Returns MacroStep or None."""
-    dlg = tk.Toplevel(parent)
-    dlg.title("Edit Macro Step" if initial_step else "Add Macro Step")
-    dlg.configure(bg=THEME["card"])
-    dlg.resizable(False, False)
-    apply_dark_titlebar(dlg)
-    dlg.transient(parent)
-    dlg.grab_set()
+    return _MacroStepDialog(parent, initial_step, on_pick_point, has_target_window).run()
 
-    result: list[MacroStep | None] = [None]
-    p0 = initial_step.params if initial_step else {}
 
-    type_var = tk.StringVar(value=initial_step.type if initial_step else "key_tap")
-    key_var = tk.StringVar(value=str(p0.get("key", "Space")))
-    keys_var = tk.StringVar(value="+".join(p0.get("keys", ["Ctrl", "C"])))
-    hold_var = tk.StringVar(value=str(p0.get("hold_ms", 40)))
-    text_var = tk.StringVar(value=str(p0.get("text", "")))
-    interval_var = tk.StringVar(value=str(p0.get("interval_ms", 20)))
-    button_var = tk.StringVar(value=str(p0.get("button", "left")))
-    clicks_var = tk.StringVar(value=str(p0.get("clicks", 1)))
-    x_var = tk.StringVar(value=str(p0.get("x", 400)))
-    y_var = tk.StringVar(value=str(p0.get("y", 300)))
-    rx_var = tk.StringVar(value=str(p0.get("rx", 0.5)))
-    ry_var = tk.StringVar(value=str(p0.get("ry", 0.5)))
-    delta_var = tk.StringVar(value=str(p0.get("delta", 120)))
-    wait_ms_var = tk.StringVar(value=str(p0.get("ms", 500)))
-    jitter_var = tk.StringVar(value=str(p0.get("jitter_ms", 0)))
-    loop_count_var = tk.StringVar(value=str(p0.get("count", 3)))
-    err_var = tk.StringVar(value="")
+_MOUSE_STEP_TYPES = ("mouse_click", "mouse_down", "mouse_up", "mouse_move", "mouse_wheel")
+_BUTTON_STEP_TYPES = ("mouse_click", "mouse_down", "mouse_up")
 
-    capturing_key: dict = {"active": False, "btn": None, "default_text": "Capture"}
 
-    body = tk.Frame(dlg, bg=THEME["card"], padx=14, pady=12)
-    body.pack(fill="both", expand=True)
+class _MacroStepDialog:
+    """One Add / Edit Macro Step dialog: the Action selector, the fields of the chosen step type,
+    key capture, Pick Point, and Save / Cancel. Used through `ask_macro_step`."""
 
-    # Row 0: Action type selector
-    r_type = tk.Frame(body, bg=THEME["card"])
-    r_type.pack(fill="x", pady=(0, 8))
-    tk.Label(r_type, text="Action:", width=11, anchor="w", bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 9)).pack(side="left")
-    type_cb = ttk.Combobox(
-        r_type,
-        textvariable=type_var,
-        values=list(VALID_STEP_TYPES),
-        state="readonly",
-        width=22,
-        style="Minimal.TCombobox",
-    )
-    type_cb.pack(side="left", fill="x", expand=True)
+    def __init__(self, parent, initial_step, on_pick_point, has_target_window):
+        self.parent = parent
+        self.on_pick_point = on_pick_point
+        self.has_target_window = has_target_window
+        self.dlg = tk.Toplevel(parent)
+        self.dlg.title("Edit Macro Step" if initial_step else "Add Macro Step")
+        self.dlg.configure(bg=THEME["card"])
+        self.dlg.resizable(True, False)  # can be widened (e.g. long type_text); height follows the action's fields
+        apply_dark_titlebar(self.dlg)
+        self.dlg.transient(parent)
+        self.dlg.grab_set()
 
-    # Dynamic parameter area
-    fields_frame = tk.Frame(body, bg=THEME["card"])
-    fields_frame.pack(fill="x", pady=(0, 6))
+        self.result: MacroStep | None = None
+        self._create_vars(initial_step)
+        self.capturing_key: dict = {"active": False, "btn": None, "default_text": "Capture"}
 
-    def _add_row(label: str):
-        row = tk.Frame(fields_frame, bg=THEME["card"])
+        body = tk.Frame(self.dlg, bg=THEME["card"], padx=14, pady=12)
+        body.pack(fill="both", expand=True)
+        type_cb = self._build_type_row(body)
+
+        # Dynamic parameter area
+        self.fields_frame = tk.Frame(body, bg=THEME["card"])
+        self.fields_frame.pack(fill="x", pady=(0, 6))
+        type_cb.bind("<<ComboboxSelected>>", self._rebuild_fields)
+        self._rebuild_fields()
+
+        self._build_error_and_buttons(body)
+        self.dlg.bind("<Return>", self.on_ok)
+        self.dlg.bind("<Escape>", self.on_cancel)
+        self.dlg.protocol("WM_DELETE_WINDOW", self.on_cancel)
+        _center_dialog(self.dlg, parent)
+        fit_dialog_height(self.dlg)
+
+    def run(self) -> MacroStep | None:
+        self.dlg.wait_window()
+        return self.result
+
+    def _create_vars(self, initial_step):
+        p0 = initial_step.params if initial_step else {}
+        self.type_var = tk.StringVar(value=initial_step.type if initial_step else "key_tap")
+        self.key_var = tk.StringVar(value=str(p0.get("key", "Space")))
+        self.keys_var = tk.StringVar(value="+".join(p0.get("keys", ["Ctrl", "C"])))
+        self.hold_var = tk.StringVar(value=str(p0.get("hold_ms", 40)))
+        self.text_var = tk.StringVar(value=str(p0.get("text", "")))
+        self.interval_var = tk.StringVar(value=str(p0.get("interval_ms", 20)))
+        self.button_var = tk.StringVar(value=str(p0.get("button", "left")))
+        self.clicks_var = tk.StringVar(value=str(p0.get("clicks", 1)))
+        self.x_var = tk.StringVar(value=str(p0.get("x", 400)))
+        self.y_var = tk.StringVar(value=str(p0.get("y", 300)))
+        self.rx_var = tk.StringVar(value=str(p0.get("rx", 0.5)))
+        self.ry_var = tk.StringVar(value=str(p0.get("ry", 0.5)))
+        self.delta_var = tk.StringVar(value=str(p0.get("delta", 120)))
+        self.wait_ms_var = tk.StringVar(value=str(p0.get("ms", 500)))
+        self.jitter_var = tk.StringVar(value=str(p0.get("jitter_ms", 0)))
+        self.loop_count_var = tk.StringVar(value=str(p0.get("count", 3)))
+        self.err_var = tk.StringVar(value="")
+
+    def _build_type_row(self, body):
+        """Row 0: Action type selector."""
+        r_type = tk.Frame(body, bg=THEME["card"])
+        r_type.pack(fill="x", pady=(0, 8))
+        tk.Label(r_type, text="Action:", width=11, anchor="w", bg=THEME["card"], fg=THEME["fg_dim"], font=FONTS["sm"]).pack(side="left")
+        type_cb = ttk.Combobox(
+            r_type,
+            textvariable=self.type_var,
+            values=list(VALID_STEP_TYPES),
+            state="readonly",
+            width=22,
+            style="Minimal.TCombobox",
+        )
+        type_cb.pack(side="left", fill="x", expand=True)
+        return type_cb
+
+    def _build_error_and_buttons(self, body):
+        err_lbl = tk.Label(
+            body,
+            textvariable=self.err_var,
+            bg=THEME["card"],
+            fg=THEME["amber_fg"],
+            font=FONTS["sm"],
+            anchor="w",
+            wraplength=330,
+            justify="left",
+        )
+        err_lbl.pack(fill="x", pady=(2, 8))
+
+        btn_row = tk.Frame(body, bg=THEME["card"])
+        btn_row.pack(anchor="e")
+        make_btn(btn_row, "Save Step", self.on_ok, bg=THEME["blue"], bold=True, padx=14, pady=4).pack(side="left", padx=(0, 6))
+        make_btn(btn_row, "Cancel", self.on_cancel, bg=THEME["surface_alt"], padx=12, pady=4).pack(side="left")
+
+    def _add_row(self, label: str):
+        row = tk.Frame(self.fields_frame, bg=THEME["card"])
         row.pack(fill="x", pady=2)
-        tk.Label(row, text=label, width=11, anchor="w", bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 8)).pack(side="left")
+        tk.Label(row, text=label, width=11, anchor="w", bg=THEME["card"], fg=THEME["fg_dim"], font=FONTS["sm"]).pack(side="left")
         return row
 
-    def _finish_key_capture(captured_key: str | None = None):
-        was_active = capturing_key["active"]
-        btn = capturing_key["btn"]
-        default_text = capturing_key["default_text"]
-        capturing_key["active"] = False
-        capturing_key["btn"] = None
-        dlg.unbind("<KeyPress>")
+    # --- Key capture ---
+
+    def _finish_key_capture(self, captured_key: str | None = None):
+        was_active = self.capturing_key["active"]
+        btn = self.capturing_key["btn"]
+        default_text = self.capturing_key["default_text"]
+        self.capturing_key["active"] = False
+        self.capturing_key["btn"] = None
+        self.dlg.unbind("<KeyPress>")
         if btn is not None:
             try:
                 if btn.winfo_exists():
-                    btn.configure(text=default_text, bg=THEME["surface_alt"])
+                    set_btn_colors(btn, THEME["surface_alt"], text=default_text)
             except tk.TclError:
                 pass
         if was_active:
-            err_var.set("")
+            self.err_var.set("")
             if captured_key:
-                if type_var.get() == "key_combo":
-                    cur = [x.strip() for x in keys_var.get().split("+") if x.strip()]
+                if self.type_var.get() == "key_combo":
+                    cur = [x.strip() for x in self.keys_var.get().split("+") if x.strip()]
                     cur.append(captured_key)
-                    keys_var.set("+".join(cur))
+                    self.keys_var.set("+".join(cur))
                 else:
-                    key_var.set(captured_key)
+                    self.key_var.set(captured_key)
 
-    def _start_key_capture(btn):
-        if capturing_key["active"]:
-            _finish_key_capture(None)
-        capturing_key["active"] = True
-        capturing_key["btn"] = btn
-        capturing_key["default_text"] = btn.cget("text")
-        btn.configure(text="Press key...", bg=THEME["blue"])
-        err_var.set("Press any key on your keyboard to capture it (including Esc and Shift/Ctrl/Alt).")
+    def _start_key_capture(self, btn):
+        if self.capturing_key["active"]:
+            self._finish_key_capture(None)
+        self.capturing_key["active"] = True
+        self.capturing_key["btn"] = btn
+        self.capturing_key["default_text"] = btn.cget("text")
+        set_btn_colors(btn, THEME["blue"], text="Press key...")
+        self.err_var.set("Press any key on your keyboard to capture it (including Enter, Esc, and Shift/Ctrl/Alt).")
 
         def _on_key(ev):
-            if not capturing_key["active"]:
+            if not self.capturing_key["active"]:
                 return
             k = tk_event_to_key_name(ev, allow_modifiers=True)
-            _finish_key_capture(k)
+            self._finish_key_capture(k)
             return "break"
 
-        dlg.bind("<KeyPress>", _on_key)
+        self.dlg.bind("<KeyPress>", _on_key)
 
-    def _do_pick_point(btn):
-        if not callable(on_pick_point):
-            err_var.set("Pick Point is unavailable in this environment.")
+    # --- Pick Point ---
+
+    def _do_pick_point(self, btn):
+        if not callable(self.on_pick_point):
+            self.err_var.set("Pick Point is unavailable in this environment.")
             return
-        if callable(has_target_window) and not has_target_window():
-            err_var.set("No visible Roblox window found to pick a point.")
+        if callable(self.has_target_window) and not self.has_target_window():
+            self.err_var.set("No visible Roblox window found to pick a point.")
             return
         btn.configure(state="disabled", text="Click Roblox...")
-        err_var.set("Click inside a Roblox window (Esc cancels).")
+        self.err_var.set("Click inside a Roblox window (Esc cancels).")
         try:
-            dlg.grab_release()
+            self.dlg.grab_release()
         except tk.TclError:
             pass
-        dlg.withdraw()
+        self.dlg.withdraw()
 
         def worker():
             picked = None
             try:
-                picked = on_pick_point()
+                picked = self.on_pick_point()
             except Exception:
                 picked = None
 
@@ -272,198 +311,194 @@ def ask_macro_step(
                 try:
                     # Apply picked coordinates first before touching button state so values are never lost
                     if picked:
-                        x_var.set(str(picked["x"]))
-                        y_var.set(str(picked["y"]))
-                        rx_var.set(f"{picked['rx']:.4f}")
-                        ry_var.set(f"{picked['ry']:.4f}")
-                        err_var.set(
+                        self.x_var.set(str(picked["x"]))
+                        self.y_var.set(str(picked["y"]))
+                        self.rx_var.set(f"{picked['rx']:.4f}")
+                        self.ry_var.set(f"{picked['ry']:.4f}")
+                        self.err_var.set(
                             f"Picked ({picked['x']}, {picked['y']}) [{picked['rx']:.2f}, {picked['ry']:.2f}]"
                         )
                     else:
-                        err_var.set("Pick cancelled or timed out.")
-                    if dlg.winfo_exists():
-                        dlg.deiconify()
-                        dlg.lift()
-                        dlg.grab_set()
+                        self.err_var.set("Pick cancelled or timed out.")
+                    if self.dlg.winfo_exists():
+                        self.dlg.deiconify()
+                        self.dlg.lift()
+                        self.dlg.grab_set()
                     if btn.winfo_exists():
-                        btn.configure(state="normal", text="🎯 Pick Point")
+                        btn.configure(state="normal", text="+ Pick Point")
                 except tk.TclError:
                     pass
 
             try:
-                parent.after(0, finish)
+                self.parent.after(0, finish)
             except tk.TclError:
                 pass
 
         threading.Thread(target=worker, daemon=True, name="MacroDialogPick").start()
 
-    def _rebuild_fields(_event=None):
-        _finish_key_capture(None)
-        err_var.set("")
-        for child in fields_frame.winfo_children():
+    # --- Fields of each step type ---
+
+    def _rebuild_fields(self, _event=None):
+        self._finish_key_capture(None)
+        self.err_var.set("")
+        for child in self.fields_frame.winfo_children():
             child.destroy()
 
-        t = type_var.get()
+        t = self.type_var.get()
         if t in ("key_tap", "key_down", "key_up"):
-            r = _add_row("Key:")
-            make_entry(r, key_var, width=16).pack(side="left", ipady=2, padx=(0, 6))
-            cap_btn = make_btn(r, "Capture", lambda: None, bg=THEME["surface_alt"], padx=8, pady=2, font_size=8)
-            cap_btn.configure(command=lambda b=cap_btn: _start_key_capture(b))
-            cap_btn.pack(side="left")
-            if t == "key_tap":
-                r2 = _add_row("Hold (ms):")
-                make_entry(r2, hold_var, width=10).pack(side="left", ipady=2)
-
+            self._key_fields(t)
         elif t == "key_combo":
-            r = _add_row("Keys (+):")
-            make_entry(r, keys_var, width=18).pack(side="left", ipady=2, padx=(0, 6))
-            cap_btn = make_btn(r, "Add Key", lambda: None, bg=THEME["surface_alt"], padx=8, pady=2, font_size=8)
-            cap_btn.configure(command=lambda b=cap_btn: _start_key_capture(b))
-            cap_btn.pack(side="left")
-            r2 = _add_row("Hold (ms):")
-            make_entry(r2, hold_var, width=10).pack(side="left", ipady=2)
-
+            self._key_combo_fields()
         elif t == "type_text":
-            r = _add_row("Text:")
-            make_entry(r, text_var, width=28).pack(side="left", fill="x", expand=True, ipady=2)
-            r2 = _add_row("Interval (ms):")
-            make_entry(r2, interval_var, width=10).pack(side="left", ipady=2)
-
-        elif t in ("mouse_click", "mouse_down", "mouse_up", "mouse_move", "mouse_wheel"):
-            if t in ("mouse_click", "mouse_down", "mouse_up"):
-                r = _add_row("Button:")
-                ttk.Combobox(
-                    r,
-                    textvariable=button_var,
-                    values=list(VALID_MOUSE_BUTTONS),
-                    state="readonly",
-                    width=10,
-                    style="Minimal.TCombobox",
-                ).pack(side="left")
-            if t == "mouse_click":
-                r_c = _add_row("Clicks / Hold:")
-                make_entry(r_c, clicks_var, width=6).pack(side="left", ipady=2, padx=(0, 6))
-                tk.Label(r_c, text="Hold ms:", bg=THEME["card"], fg=THEME["fg_dim"], font=("Segoe UI", 8)).pack(side="left", padx=(0, 4))
-                make_entry(r_c, hold_var, width=7).pack(side="left", ipady=2)
-            if t == "mouse_wheel":
-                r_w = _add_row("Wheel Delta:")
-                make_entry(r_w, delta_var, width=10).pack(side="left", ipady=2)
-                tk.Label(r_w, text="(+120 up / -120 down)", bg=THEME["card"], fg=THEME["fg_muted"], font=("Segoe UI", 8)).pack(side="left", padx=(6, 0))
-
-            r_px = _add_row("Pixel (x, y):")
-            make_entry(r_px, x_var, width=8).pack(side="left", ipady=2, padx=(0, 4))
-            make_entry(r_px, y_var, width=8).pack(side="left", ipady=2, padx=(0, 6))
-            if callable(on_pick_point):
-                pick_btn = make_btn(r_px, "🎯 Pick Point", lambda: None, bg=THEME["teal"], padx=7, pady=2, font_size=8)
-                pick_btn.configure(command=lambda b=pick_btn: _do_pick_point(b))
-                pick_btn.pack(side="left")
-
-            r_rel = _add_row("Rel (0..1):")
-            make_entry(r_rel, rx_var, width=8).pack(side="left", ipady=2, padx=(0, 4))
-            make_entry(r_rel, ry_var, width=8).pack(side="left", ipady=2)
-
+            self._type_text_fields()
+        elif t in _MOUSE_STEP_TYPES:
+            self._mouse_fields(t)
         elif t == "wait":
-            r = _add_row("Delay (ms):")
-            make_entry(r, wait_ms_var, width=10).pack(side="left", ipady=2)
-            r2 = _add_row("Jitter (±ms):")
-            make_entry(r2, jitter_var, width=10).pack(side="left", ipady=2)
-
+            self._wait_fields()
         elif t == "loop_start":
-            r = _add_row("Repeat count:")
-            make_entry(r, loop_count_var, width=10).pack(side="left", ipady=2)
-
+            self._loop_start_fields()
         else:  # loop_end
-            tk.Label(
-                fields_frame,
-                text="Marks the end of the nearest open loop_start block.",
-                bg=THEME["card"],
-                fg=THEME["fg_muted"],
-                font=("Segoe UI", 8),
-            ).pack(anchor="w", pady=4)
+            self._loop_end_fields()
 
-        dlg.update_idletasks()
+        fit_dialog_height(self.dlg)
 
-    type_cb.bind("<<ComboboxSelected>>", _rebuild_fields)
-    _rebuild_fields()
-
-    err_lbl = tk.Label(
-        body,
-        textvariable=err_var,
-        bg=THEME["card"],
-        fg=THEME["amber_fg"],
-        font=("Segoe UI", 8),
-        anchor="w",
-        wraplength=330,
-        justify="left",
-    )
-    err_lbl.pack(fill="x", pady=(2, 8))
-
-    def _build_step() -> MacroStep:
-        t = type_var.get()
+    def _key_fields(self, t: str):
+        r = self._add_row("Key:")
+        make_entry(r, self.key_var, width=16).pack(side="left", ipady=2, padx=(0, 6))
+        cap_btn = make_btn(r, "Capture", lambda: None, bg=THEME["surface_alt"], padx=8, pady=2, font_size=8)
+        cap_btn.configure(command=lambda b=cap_btn: self._start_key_capture(b))
+        cap_btn.pack(side="left")
         if t == "key_tap":
-            return MacroStep(t, {"key": key_var.get().strip(), "hold_ms": int(hold_var.get().strip())})
+            r2 = self._add_row("Hold (ms):")
+            make_entry(r2, self.hold_var, width=10).pack(side="left", ipady=2)
+
+    def _key_combo_fields(self):
+        r = self._add_row("Keys (+):")
+        make_entry(r, self.keys_var, width=18).pack(side="left", ipady=2, padx=(0, 6))
+        cap_btn = make_btn(r, "Add Key", lambda: None, bg=THEME["surface_alt"], padx=8, pady=2, font_size=8)
+        cap_btn.configure(command=lambda b=cap_btn: self._start_key_capture(b))
+        cap_btn.pack(side="left")
+        r2 = self._add_row("Hold (ms):")
+        make_entry(r2, self.hold_var, width=10).pack(side="left", ipady=2)
+
+    def _type_text_fields(self):
+        r = self._add_row("Text:")
+        make_entry(r, self.text_var, width=28).pack(side="left", fill="x", expand=True, ipady=2)
+        r2 = self._add_row("Interval (ms):")
+        make_entry(r2, self.interval_var, width=10).pack(side="left", ipady=2)
+
+    def _mouse_fields(self, t: str):
+        if t in _BUTTON_STEP_TYPES:
+            r = self._add_row("Button:")
+            ttk.Combobox(
+                r,
+                textvariable=self.button_var,
+                values=list(VALID_MOUSE_BUTTONS),
+                state="readonly",
+                width=10,
+                style="Minimal.TCombobox",
+            ).pack(side="left")
+        if t == "mouse_click":
+            r_c = self._add_row("Clicks / Hold:")
+            make_entry(r_c, self.clicks_var, width=6).pack(side="left", ipady=2, padx=(0, 6))
+            tk.Label(r_c, text="Hold ms:", bg=THEME["card"], fg=THEME["fg_dim"], font=FONTS["sm"]).pack(side="left", padx=(0, 4))
+            make_entry(r_c, self.hold_var, width=7).pack(side="left", ipady=2)
+        if t == "mouse_wheel":
+            r_w = self._add_row("Wheel Delta:")
+            make_entry(r_w, self.delta_var, width=10).pack(side="left", ipady=2)
+            tk.Label(r_w, text="(+120 up / -120 down)", bg=THEME["card"], fg=THEME["fg_muted"], font=FONTS["sm"]).pack(side="left", padx=(6, 0))
+
+        r_px = self._add_row("Pixel (x, y):")
+        make_entry(r_px, self.x_var, width=8).pack(side="left", ipady=2, padx=(0, 4))
+        make_entry(r_px, self.y_var, width=8).pack(side="left", ipady=2, padx=(0, 6))
+        if callable(self.on_pick_point):
+            pick_btn = make_btn(r_px, "+ Pick Point", lambda: None, bg=THEME["teal"], padx=7, pady=2, font_size=8)
+            pick_btn.configure(command=lambda b=pick_btn: self._do_pick_point(b))
+            pick_btn.pack(side="left")
+
+        r_rel = self._add_row("Rel (0..1):")
+        make_entry(r_rel, self.rx_var, width=8).pack(side="left", ipady=2, padx=(0, 4))
+        make_entry(r_rel, self.ry_var, width=8).pack(side="left", ipady=2)
+
+    def _wait_fields(self):
+        r = self._add_row("Delay (ms):")
+        make_entry(r, self.wait_ms_var, width=10).pack(side="left", ipady=2)
+        r2 = self._add_row("Jitter (±ms):")
+        make_entry(r2, self.jitter_var, width=10).pack(side="left", ipady=2)
+
+    def _loop_start_fields(self):
+        r = self._add_row("Repeat count:")
+        make_entry(r, self.loop_count_var, width=10).pack(side="left", ipady=2)
+
+    def _loop_end_fields(self):
+        tk.Label(
+            self.fields_frame,
+            text="Marks the end of the nearest open loop_start block.",
+            bg=THEME["card"],
+            fg=THEME["fg_muted"],
+            font=FONTS["sm"],
+        ).pack(anchor="w", pady=4)
+
+    # --- Save / Cancel ---
+
+    def _build_step(self) -> MacroStep:
+        t = self.type_var.get()
+        if t == "key_tap":
+            return MacroStep(t, {"key": self.key_var.get().strip(), "hold_ms": int(self.hold_var.get().strip())})
         if t in ("key_down", "key_up"):
-            return MacroStep(t, {"key": key_var.get().strip()})
+            return MacroStep(t, {"key": self.key_var.get().strip()})
         if t == "key_combo":
-            ks = [k.strip() for k in keys_var.get().split("+") if k.strip()]
-            return MacroStep(t, {"keys": ks, "hold_ms": int(hold_var.get().strip())})
+            ks = [k.strip() for k in self.keys_var.get().split("+") if k.strip()]
+            return MacroStep(t, {"keys": ks, "hold_ms": int(self.hold_var.get().strip())})
         if t == "type_text":
-            return MacroStep(t, {"text": text_var.get(), "interval_ms": int(interval_var.get().strip())})
-        if t in ("mouse_click", "mouse_down", "mouse_up", "mouse_move", "mouse_wheel"):
+            return MacroStep(t, {"text": self.text_var.get(), "interval_ms": int(self.interval_var.get().strip())})
+        if t in _MOUSE_STEP_TYPES:
             params = {
-                "x": int(x_var.get().strip()),
-                "y": int(y_var.get().strip()),
-                "rx": float(rx_var.get().strip()),
-                "ry": float(ry_var.get().strip()),
+                "x": int(self.x_var.get().strip()),
+                "y": int(self.y_var.get().strip()),
+                "rx": float(self.rx_var.get().strip()),
+                "ry": float(self.ry_var.get().strip()),
             }
-            if t in ("mouse_click", "mouse_down", "mouse_up"):
-                params["button"] = button_var.get().strip()
+            if t in _BUTTON_STEP_TYPES:
+                params["button"] = self.button_var.get().strip()
             if t == "mouse_click":
-                params["clicks"] = int(clicks_var.get().strip())
-                params["hold_ms"] = int(hold_var.get().strip())
+                params["clicks"] = int(self.clicks_var.get().strip())
+                params["hold_ms"] = int(self.hold_var.get().strip())
             if t == "mouse_wheel":
-                params["delta"] = int(delta_var.get().strip())
+                params["delta"] = int(self.delta_var.get().strip())
             return MacroStep(t, params)
         if t == "wait":
             return MacroStep(
                 t,
-                {"ms": int(wait_ms_var.get().strip()), "jitter_ms": int(jitter_var.get().strip())},
+                {"ms": int(self.wait_ms_var.get().strip()), "jitter_ms": int(self.jitter_var.get().strip())},
             )
         if t == "loop_start":
-            return MacroStep(t, {"count": int(loop_count_var.get().strip())})
+            return MacroStep(t, {"count": int(self.loop_count_var.get().strip())})
         return MacroStep("loop_end", {})
 
-    def on_ok(_event=None):
-        if capturing_key["active"]:
+    def on_ok(self, _event=None):
+        if self.capturing_key["active"]:
+            if _event is not None and (getattr(_event, "keysym", "") or "").lower() in ("return", "kp_enter"):
+                self._finish_key_capture("Enter")
+                return "break"
             return
         try:
-            step = _build_step()
+            step = self._build_step()
         except ValueError as exc:
-            err_var.set(str(exc))
+            self.err_var.set(str(exc))
             return
-        result[0] = step
-        dlg.destroy()
+        self.result = step
+        self.dlg.destroy()
 
-    def on_cancel(_event=None):
-        if capturing_key["active"]:
+    def on_cancel(self, _event=None):
+        if self.capturing_key["active"]:
             if _event is not None and (getattr(_event, "keysym", "") or "").lower() == "escape":
-                _finish_key_capture("Esc")
+                self._finish_key_capture("Esc")
                 return "break"
-            _finish_key_capture(None)
+            self._finish_key_capture(None)
             return
-        result[0] = None
-        dlg.destroy()
-
-    btn_row = tk.Frame(body, bg=THEME["card"])
-    btn_row.pack(anchor="e")
-    make_btn(btn_row, "Save Step", on_ok, bg=THEME["blue"], bold=True, padx=14, pady=4).pack(side="left", padx=(0, 6))
-    make_btn(btn_row, "Cancel", on_cancel, bg=THEME["surface_alt"], padx=12, pady=4).pack(side="left")
-
-    dlg.bind("<Escape>", on_cancel)
-    dlg.protocol("WM_DELETE_WINDOW", on_cancel)
-    _center_dialog(dlg, parent)
-    dlg.wait_window()
-    return result[0]
+        self.result = None
+        self.dlg.destroy()
 
 
 def ask_hotkey(
@@ -476,100 +511,117 @@ def ask_hotkey(
 
     Returns canonical hotkey string on OK, '' on Clear, or None on Cancel.
     """
-    dlg = tk.Toplevel(parent)
-    dlg.title(title)
-    dlg.configure(bg=THEME["card"])
-    dlg.resizable(False, False)
-    apply_dark_titlebar(dlg)
-    dlg.transient(parent)
-    dlg.grab_set()
+    return _HotkeyDialog(parent, title, initial_hotkey, reserved_hotkeys).run()
 
-    reserved = {h.lower() for h in (reserved_hotkeys or set()) if h}
-    result: list[str | None] = [None]
-    hk_var = tk.StringVar(value=initial_hotkey or "(None)")
-    warn_var = tk.StringVar(value="Press any key combination on your keyboard…")
-    selected = {"value": initial_hotkey or ""}
 
-    body = tk.Frame(dlg, bg=THEME["card"], padx=16, pady=14)
-    body.pack(fill="both", expand=True)
+class _HotkeyDialog:
+    """The Set Hotkey dialog: shows the pressed combination and whether it can be used."""
 
-    tk.Label(
-        body,
-        text="Press the desired hotkey combination:",
-        bg=THEME["card"],
-        fg=THEME["fg_dim"],
-        font=("Segoe UI", 9),
-    ).pack(anchor="w", pady=(0, 8))
+    def __init__(self, parent, title, initial_hotkey, reserved_hotkeys):
+        self.dlg = tk.Toplevel(parent)
+        self.dlg.title(title)
+        self.dlg.configure(bg=THEME["card"])
+        self.dlg.resizable(False, False)
+        apply_dark_titlebar(self.dlg)
+        self.dlg.transient(parent)
+        self.dlg.grab_set()
 
-    display = tk.Label(
-        body,
-        textvariable=hk_var,
-        bg=THEME["surface"],
-        fg=THEME["sky"],
-        font=("Segoe UI", 12, "bold"),
-        padx=14,
-        pady=8,
-        width=22,
-        highlightthickness=1,
-        highlightbackground=THEME["blue"],
-    )
-    display.pack(fill="x", pady=(0, 8))
+        self.reserved = {h.lower() for h in (reserved_hotkeys or set()) if h}
+        self.result: str | None = None
+        self.hk_var = tk.StringVar(value=initial_hotkey or "(None)")
+        self.warn_var = tk.StringVar(value="Press any key combination on your keyboard…")
+        self.selected = {"value": initial_hotkey or ""}
 
-    tk.Label(
-        body,
-        textvariable=warn_var,
-        bg=THEME["card"],
-        fg=THEME["amber_fg"],
-        font=("Segoe UI", 8),
-        wraplength=300,
-        justify="left",
-    ).pack(anchor="w", pady=(0, 10))
+        self._build_body()
+        self.dlg.bind("<KeyPress>", self.on_key)
+        self.dlg.protocol("WM_DELETE_WINDOW", self.on_cancel)
+        _center_dialog(self.dlg, parent)
+        self.dlg.focus_force()
 
-    def on_key(ev):
+    def run(self) -> str | None:
+        self.dlg.wait_window()
+        return self.result
+
+    def _build_body(self):
+        body = tk.Frame(self.dlg, bg=THEME["card"], padx=16, pady=14)
+        body.pack(fill="both", expand=True)
+
+        tk.Label(
+            body,
+            text="Press the desired hotkey combination:",
+            bg=THEME["card"],
+            fg=THEME["fg_dim"],
+            font=FONTS["base"],
+        ).pack(anchor="w", pady=(0, 8))
+
+        display = tk.Label(
+            body,
+            textvariable=self.hk_var,
+            bg=THEME["surface"],
+            fg=THEME["sky"],
+            font=FONTS["lg_bold"],
+            padx=14,
+            pady=8,
+            width=22,
+            highlightthickness=1,
+            highlightbackground=THEME["blue"],
+        )
+        display.pack(fill="x", pady=(0, 8))
+
+        self.warn_lbl = tk.Label(
+            body,
+            textvariable=self.warn_var,
+            bg=THEME["card"],
+            fg=THEME["fg_dim"],
+            font=FONTS["sm"],
+            wraplength=300,
+            justify="left",
+        )
+        self.warn_lbl.pack(anchor="w", pady=(0, 10))
+
+        btn_row = tk.Frame(body, bg=THEME["card"])
+        btn_row.pack(anchor="e")
+        make_btn(btn_row, "Save", self.on_save, bg=THEME["blue"], bold=True, padx=14, pady=4).pack(side="left", padx=(0, 6))
+        make_btn(btn_row, "Clear", self.on_clear, bg=THEME["surface_alt"], padx=10, pady=4).pack(side="left", padx=(0, 6))
+        make_btn(btn_row, "Cancel", self.on_cancel, bg=THEME["surface"], padx=10, pady=4).pack(side="left")
+
+    def on_key(self, ev):
         hk = tk_event_to_hotkey(ev)
         if not hk:
             return "break"
-        selected["value"] = hk
-        hk_var.set(hk)
+        self.selected["value"] = hk
+        self.hk_var.set(hk)
         safe, reason = is_safe_global_hotkey(hk)
         if not safe:
-            warn_var.set(f"Blocked: {reason}")
-        elif hk.lower() in reserved:
-            warn_var.set(f"Warning: {hk} conflicts with an existing launcher/macro hotkey.")
+            self.warn_lbl.configure(fg=THEME["red_fg"])
+            self.warn_var.set(f"Blocked: {reason}")
+        elif hk.lower() in self.reserved:
+            self.warn_lbl.configure(fg=THEME["amber_fg"])
+            self.warn_var.set(f"Warning: {hk} conflicts with an existing launcher/macro hotkey.")
         else:
-            warn_var.set("Hotkey captured. Click Save to apply.")
+            self.warn_lbl.configure(fg=THEME["green_fg"])
+            self.warn_var.set("Hotkey captured. Click Save to apply.")
         return "break"
 
-    def on_save():
-        val = selected["value"]
+    def on_save(self):
+        val = self.selected["value"]
         if val:
             safe, reason = is_safe_global_hotkey(val)
             if not safe:
-                warn_var.set(f"Cannot save: {reason}")
+                self.warn_lbl.configure(fg=THEME["red_fg"])
+                self.warn_var.set(f"Cannot save: {reason}")
                 return
-            if val.lower() in reserved:
-                warn_var.set(f"Cannot save: {val} is already in use. Choose another key.")
+            if val.lower() in self.reserved:
+                self.warn_lbl.configure(fg=THEME["amber_fg"])
+                self.warn_var.set(f"Cannot save: {val} is already in use. Choose another key.")
                 return
-        result[0] = val
-        dlg.destroy()
+        self.result = val
+        self.dlg.destroy()
 
-    def on_clear():
-        result[0] = ""
-        dlg.destroy()
+    def on_clear(self):
+        self.result = ""
+        self.dlg.destroy()
 
-    def on_cancel():
-        result[0] = None
-        dlg.destroy()
-
-    btn_row = tk.Frame(body, bg=THEME["card"])
-    btn_row.pack(anchor="e")
-    make_btn(btn_row, "Save", on_save, bg=THEME["blue"], bold=True, padx=14, pady=4).pack(side="left", padx=(0, 6))
-    make_btn(btn_row, "Clear", on_clear, bg=THEME["surface_alt"], padx=10, pady=4).pack(side="left", padx=(0, 6))
-    make_btn(btn_row, "Cancel", on_cancel, bg=THEME["surface"], padx=10, pady=4).pack(side="left")
-
-    dlg.bind("<KeyPress>", on_key)
-    dlg.protocol("WM_DELETE_WINDOW", on_cancel)
-    _center_dialog(dlg, parent)
-    dlg.focus_force()
-    dlg.wait_window()
-    return result[0]
+    def on_cancel(self):
+        self.result = None
+        self.dlg.destroy()

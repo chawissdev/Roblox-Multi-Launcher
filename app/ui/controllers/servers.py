@@ -6,6 +6,7 @@ from tkinter import messagebox
 
 from app.core.roblox_api import RobloxAPI
 from app.ui.dialogs.input_dialog import ask_string
+from app.ui.theme import set_busy
 
 
 class ServersMixin:
@@ -44,14 +45,18 @@ class ServersMixin:
             self._fetch_public_servers()
 
     def _fetch_public_servers(self):
+        if str(self.servers_view.fetch_srv_btn.cget("state")) == "disabled":
+            return
         place_id = self._extract_place_id_from_target(self.server_place_var.get())
         if not place_id.isdigit():
             messagebox.showwarning("Invalid Place ID", "Enter a valid numeric Place ID (or click 'From Acc').", parent=self)
             return
         self.server_place_var.set(place_id)
         sort_order = "Desc" if self.server_sort_var.get() == "Largest First" else "Asc"
-        self.servers_view.fetch_srv_btn.config(state="disabled")
+        set_busy(self.servers_view.fetch_srv_btn, True, "Fetching…")
         self.server_count_var.set("Fetching...")
+        if not self.servers_view.server_tree.get_children():
+            self.servers_view.update_empty_hint(text="Fetching public servers...")
 
         def worker():
             try:
@@ -67,15 +72,20 @@ class ServersMixin:
                         players_txt = f"{s['playing']}/{s['maxPlayers']}"
                         fps_txt = f"{s['fps']:.1f}" if s["fps"] else "—"
                         tree.insert("", "end", iid=str(idx), values=(s["id"], players_txt, f"{s['ping']}ms", fps_txt))
+                    self.servers_view.update_empty_hint(
+                        text="No public servers found for this place." if not servers else None
+                    )
                     self.server_count_var.set(f"{len(servers)} servers")
-                    self.servers_view.fetch_srv_btn.config(state="normal")
+                    set_busy(self.servers_view.fetch_srv_btn, False)
                     self._set_status(f"Loaded {len(servers)} public servers for PlaceId={place_id}.", log=True)
 
                 self.after(0, finish)
             except Exception as e:
                 def on_err():
                     self.server_count_var.set("Load failed")
-                    self.servers_view.fetch_srv_btn.config(state="normal")
+                    set_busy(self.servers_view.fetch_srv_btn, False)
+                    if not self.servers_view.server_tree.get_children():
+                        self.servers_view.update_empty_hint(text="Failed to load servers. Check Place ID and retry ↻ Fetch.")
                     messagebox.showerror("Server List Error", str(e), parent=self)
 
                 self.after(0, on_err)
@@ -103,15 +113,23 @@ class ServersMixin:
         if srv:
             self._copy_to_clipboard(srv["id"])
 
-    def _apply_server_job_to_selected(self):
+    def _server_and_accounts_or_warn(self):
+        """(selected server, selected account indices), or None after telling the user what to select."""
         srv = self._get_selected_server()
         if not srv:
             messagebox.showinfo("Select Server", "Click a server in the Server Browser list first.", parent=self)
-            return
+            return None
         sel = self.accounts_view.get_selected_indices()
         if not sel:
             messagebox.showinfo("Select Accounts", "Select one or more accounts in the Accounts tab first.", parent=self)
+            return None
+        return srv, sel
+
+    def _apply_server_job_to_selected(self):
+        picked = self._server_and_accounts_or_warn()
+        if picked is None:
             return
+        srv, sel = picked
         place_id = self._extract_place_id_from_target(self.server_place_var.get())
         for idx in sel:
             acc = self.accounts[idx]
@@ -123,14 +141,10 @@ class ServersMixin:
         self._set_status(f"Assigned JobId {srv['id'][:12]}… to {len(sel)} account(s).", log=True)
 
     def _launch_selected_to_server(self):
-        srv = self._get_selected_server()
-        if not srv:
-            messagebox.showinfo("Select Server", "Click a server in the Server Browser list first.", parent=self)
+        picked = self._server_and_accounts_or_warn()
+        if picked is None:
             return
-        sel = self.accounts_view.get_selected_indices()
-        if not sel:
-            messagebox.showinfo("Select Accounts", "Select one or more accounts in the Accounts tab first.", parent=self)
-            return
+        srv, sel = picked
         place_id = self._extract_place_id_from_target(self.server_place_var.get())
         if not place_id.isdigit():
             messagebox.showwarning("Place ID Missing", "Enter a numeric Place ID first.", parent=self)

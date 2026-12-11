@@ -1,0 +1,1786 @@
+{
+ "key_tap/foreground": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "key_down",
+     69
+    ],
+    [
+     "key_up",
+     69
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.04
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "foreground",
+    "name": "key_tap",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "key_tap",
+    "reason": "completed"
+   }
+  ]
+ },
+ "key_tap/background": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "key_down",
+     69
+    ],
+    [
+     "key_up",
+     69
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.04
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "background",
+    "name": "key_tap",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "key_tap",
+    "reason": "completed"
+   }
+  ]
+ },
+ "key_down_wait_up/foreground": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "key_down",
+     87
+    ],
+    [
+     "key_up",
+     87
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.08,
+   0.08,
+   0.08,
+   0.01
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "foreground",
+    "name": "key_down_wait_up",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "key_down_wait_up",
+    "reason": "completed"
+   }
+  ]
+ },
+ "key_down_wait_up/background": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "key_down",
+     87
+    ],
+    [
+     "key_up",
+     87
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.25
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "background",
+    "name": "key_down_wait_up",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "key_down_wait_up",
+    "reason": "completed"
+   }
+  ]
+ },
+ "key_down_left_held/foreground": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "key_down",
+     16
+    ],
+    [
+     "key_down",
+     65
+    ],
+    [
+     "key_up",
+     65
+    ],
+    [
+     "key_up",
+     16
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.01
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "foreground",
+    "name": "key_down_left_held",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "key_down_left_held",
+    "reason": "completed"
+   }
+  ]
+ },
+ "key_down_left_held/background": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "key_down",
+     16
+    ],
+    [
+     "key_down",
+     65
+    ],
+    [
+     "key_up",
+     65
+    ],
+    [
+     "key_up",
+     16
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.01
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "background",
+    "name": "key_down_left_held",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "key_down_left_held",
+    "reason": "completed"
+   }
+  ]
+ },
+ "key_combo/foreground": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "key_down",
+     17
+    ],
+    [
+     "key_down",
+     16
+    ],
+    [
+     "key_down",
+     83
+    ],
+    [
+     "key_up",
+     83
+    ],
+    [
+     "key_up",
+     16
+    ],
+    [
+     "key_up",
+     17
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.03
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "foreground",
+    "name": "key_combo",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "key_combo",
+    "reason": "completed"
+   }
+  ]
+ },
+ "key_combo/background": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "key_down",
+     17
+    ],
+    [
+     "key_down",
+     16
+    ],
+    [
+     "key_down",
+     83
+    ],
+    [
+     "key_up",
+     83
+    ],
+    [
+     "key_up",
+     16
+    ],
+    [
+     "key_up",
+     17
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.03
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "background",
+    "name": "key_combo",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "key_combo",
+    "reason": "completed"
+   }
+  ]
+ },
+ "type_text/foreground": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "char",
+     72
+    ],
+    [
+     "char",
+     105
+    ],
+    [
+     "char",
+     33
+    ],
+    [
+     "char",
+     32
+    ],
+    [
+     "char",
+     3585
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.02,
+   0.02,
+   0.02,
+   0.02
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "foreground",
+    "name": "type_text",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "type_text",
+    "reason": "completed"
+   }
+  ]
+ },
+ "type_text/background": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "char",
+     72
+    ],
+    [
+     "char",
+     105
+    ],
+    [
+     "char",
+     33
+    ],
+    [
+     "char",
+     32
+    ],
+    [
+     "char",
+     3585
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.02,
+   0.02,
+   0.02,
+   0.02
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "background",
+    "name": "type_text",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "type_text",
+    "reason": "completed"
+   }
+  ]
+ },
+ "type_text_zero_interval/foreground": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "char",
+     97
+    ],
+    [
+     "char",
+     98
+    ],
+    [
+     "char",
+     99
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [],
+  "events": [
+   {
+    "event": "started",
+    "mode": "foreground",
+    "name": "type_text_zero_interval",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "type_text_zero_interval",
+    "reason": "completed"
+   }
+  ]
+ },
+ "type_text_zero_interval/background": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "char",
+     97
+    ],
+    [
+     "char",
+     98
+    ],
+    [
+     "char",
+     99
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [],
+  "events": [
+   {
+    "event": "started",
+    "mode": "background",
+    "name": "type_text_zero_interval",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "type_text_zero_interval",
+    "reason": "completed"
+   }
+  ]
+ },
+ "mouse_click_relative/foreground": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "mouse_down",
+     "left",
+     200,
+     449
+    ],
+    [
+     "mouse_up",
+     "left",
+     200,
+     449
+    ],
+    [
+     "mouse_down",
+     "left",
+     200,
+     449
+    ],
+    [
+     "mouse_up",
+     "left",
+     200,
+     449
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.015,
+   0.035,
+   0.015
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "foreground",
+    "name": "mouse_click_relative",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "mouse_click_relative",
+    "reason": "completed"
+   }
+  ]
+ },
+ "mouse_click_relative/background": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "mouse_down",
+     "left",
+     200,
+     449
+    ],
+    [
+     "mouse_up",
+     "left",
+     200,
+     449
+    ],
+    [
+     "mouse_down",
+     "left",
+     200,
+     449
+    ],
+    [
+     "mouse_up",
+     "left",
+     200,
+     449
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.015,
+   0.035,
+   0.015
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "background",
+    "name": "mouse_click_relative",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "mouse_click_relative",
+    "reason": "completed"
+   }
+  ]
+ },
+ "mouse_click_pixel/foreground": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "mouse_down",
+     "right",
+     30,
+     40
+    ],
+    [
+     "mouse_up",
+     "right",
+     30,
+     40
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [],
+  "events": [
+   {
+    "event": "started",
+    "mode": "foreground",
+    "name": "mouse_click_pixel",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "mouse_click_pixel",
+    "reason": "completed"
+   }
+  ]
+ },
+ "mouse_click_pixel/background": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "mouse_down",
+     "right",
+     30,
+     40
+    ],
+    [
+     "mouse_up",
+     "right",
+     30,
+     40
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [],
+  "events": [
+   {
+    "event": "started",
+    "mode": "background",
+    "name": "mouse_click_pixel",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "mouse_click_pixel",
+    "reason": "completed"
+   }
+  ]
+ },
+ "mouse_drag/foreground": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "mouse_down",
+     "left",
+     80,
+     60
+    ],
+    [
+     "mouse_move",
+     400,
+     300
+    ],
+    [
+     "mouse_up",
+     "left",
+     719,
+     539
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.03
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "foreground",
+    "name": "mouse_drag",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "mouse_drag",
+    "reason": "completed"
+   }
+  ]
+ },
+ "mouse_drag/background": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "mouse_down",
+     "left",
+     80,
+     60
+    ],
+    [
+     "mouse_move",
+     400,
+     300
+    ],
+    [
+     "mouse_up",
+     "left",
+     719,
+     539
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.03
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "background",
+    "name": "mouse_drag",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "mouse_drag",
+    "reason": "completed"
+   }
+  ]
+ },
+ "mouse_wheel/foreground": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "mouse_wheel",
+     120,
+     400,
+     300
+    ],
+    [
+     "mouse_wheel",
+     -240,
+     400,
+     300
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [],
+  "events": [
+   {
+    "event": "started",
+    "mode": "foreground",
+    "name": "mouse_wheel",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "mouse_wheel",
+    "reason": "completed"
+   }
+  ]
+ },
+ "mouse_wheel/background": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "mouse_wheel",
+     120,
+     400,
+     300
+    ],
+    [
+     "mouse_wheel",
+     -240,
+     400,
+     300
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [],
+  "events": [
+   {
+    "event": "started",
+    "mode": "background",
+    "name": "mouse_wheel",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "mouse_wheel",
+    "reason": "completed"
+   }
+  ]
+ },
+ "wait_with_jitter/foreground": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": []
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.101,
+   0.079,
+   0.11,
+   0.066,
+   0.069
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "foreground",
+    "name": "wait_with_jitter",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "wait_with_jitter",
+    "reason": "completed"
+   }
+  ]
+ },
+ "wait_with_jitter/background": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": []
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.101,
+   0.079,
+   0.11,
+   0.066,
+   0.069
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "background",
+    "name": "wait_with_jitter",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "wait_with_jitter",
+    "reason": "completed"
+   }
+  ]
+ },
+ "nested_loops/foreground": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "key_down",
+     69
+    ],
+    [
+     "key_up",
+     69
+    ],
+    [
+     "key_down",
+     81
+    ],
+    [
+     "key_up",
+     81
+    ],
+    [
+     "key_down",
+     81
+    ],
+    [
+     "key_up",
+     81
+    ],
+    [
+     "key_down",
+     81
+    ],
+    [
+     "key_up",
+     81
+    ],
+    [
+     "key_down",
+     69
+    ],
+    [
+     "key_up",
+     69
+    ],
+    [
+     "key_down",
+     81
+    ],
+    [
+     "key_up",
+     81
+    ],
+    [
+     "key_down",
+     81
+    ],
+    [
+     "key_up",
+     81
+    ],
+    [
+     "key_down",
+     81
+    ],
+    [
+     "key_up",
+     81
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.005,
+   0.005,
+   0.005,
+   0.005,
+   0.005,
+   0.005,
+   0.005,
+   0.005
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "foreground",
+    "name": "nested_loops",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "nested_loops",
+    "reason": "completed"
+   }
+  ]
+ },
+ "nested_loops/background": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "key_down",
+     69
+    ],
+    [
+     "key_up",
+     69
+    ],
+    [
+     "key_down",
+     81
+    ],
+    [
+     "key_up",
+     81
+    ],
+    [
+     "key_down",
+     81
+    ],
+    [
+     "key_up",
+     81
+    ],
+    [
+     "key_down",
+     81
+    ],
+    [
+     "key_up",
+     81
+    ],
+    [
+     "key_down",
+     69
+    ],
+    [
+     "key_up",
+     69
+    ],
+    [
+     "key_down",
+     81
+    ],
+    [
+     "key_up",
+     81
+    ],
+    [
+     "key_down",
+     81
+    ],
+    [
+     "key_up",
+     81
+    ],
+    [
+     "key_down",
+     81
+    ],
+    [
+     "key_up",
+     81
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.005,
+   0.005,
+   0.005,
+   0.005,
+   0.005,
+   0.005,
+   0.005,
+   0.005
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "background",
+    "name": "nested_loops",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "nested_loops",
+    "reason": "completed"
+   }
+  ]
+ },
+ "macro_loop_count_with_delay/foreground": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "key_down",
+     70
+    ],
+    [
+     "key_up",
+     70
+    ],
+    [
+     "key_down",
+     70
+    ],
+    [
+     "key_up",
+     70
+    ],
+    [
+     "key_down",
+     70
+    ],
+    [
+     "key_up",
+     70
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.01,
+   0.191,
+   0.01,
+   0.169,
+   0.01
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "foreground",
+    "name": "macro_loop_count_with_delay",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 2,
+    "step": 0
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 3,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "macro_loop_count_with_delay",
+    "reason": "completed"
+   }
+  ]
+ },
+ "macro_loop_count_with_delay/background": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "key_down",
+     70
+    ],
+    [
+     "key_up",
+     70
+    ],
+    [
+     "key_down",
+     70
+    ],
+    [
+     "key_up",
+     70
+    ],
+    [
+     "key_down",
+     70
+    ],
+    [
+     "key_up",
+     70
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.01,
+   0.191,
+   0.01,
+   0.169,
+   0.01
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "background",
+    "name": "macro_loop_count_with_delay",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 2,
+    "step": 0
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 3,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "macro_loop_count_with_delay",
+    "reason": "completed"
+   }
+  ]
+ },
+ "speed_2x/foreground": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "key_down",
+     69
+    ],
+    [
+     "key_up",
+     69
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.02,
+   0.05
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "foreground",
+    "name": "speed_2x",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "speed_2x",
+    "reason": "completed"
+   }
+  ]
+ },
+ "speed_2x/background": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "key_down",
+     69
+    ],
+    [
+     "key_up",
+     69
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.02,
+   0.05
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "background",
+    "name": "speed_2x",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "speed_2x",
+    "reason": "completed"
+   }
+  ]
+ },
+ "speed_half/foreground": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "key_down",
+     69
+    ],
+    [
+     "key_up",
+     69
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.08,
+   0.15,
+   0.05
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "foreground",
+    "name": "speed_half",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "speed_half",
+    "reason": "completed"
+   }
+  ]
+ },
+ "speed_half/background": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "key_down",
+     69
+    ],
+    [
+     "key_up",
+     69
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ]
+  },
+  "waits": [
+   0.08,
+   0.2
+  ],
+  "events": [
+   {
+    "event": "started",
+    "mode": "background",
+    "name": "speed_half",
+    "windows": 1
+   },
+   {
+    "event": "progress",
+    "hwnd": 101,
+    "loop": 1,
+    "step": 0
+   },
+   {
+    "event": "finished",
+    "name": "speed_half",
+    "reason": "completed"
+   }
+  ]
+ },
+ "two_windows/foreground": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "key_down",
+     69
+    ],
+    [
+     "key_up",
+     69
+    ],
+    [
+     "mouse_down",
+     "left",
+     400,
+     300
+    ],
+    [
+     "mouse_up",
+     "left",
+     400,
+     300
+    ]
+   ],
+   "102": [
+    [
+     "key_down",
+     69
+    ],
+    [
+     "key_up",
+     69
+    ],
+    [
+     "mouse_down",
+     "left",
+     160,
+     120
+    ],
+    [
+     "mouse_up",
+     "left",
+     160,
+     120
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ],
+   "102": [
+    "enter",
+    "exit"
+   ]
+  },
+  "event_names": [
+   "finished",
+   "progress",
+   "progress",
+   "started"
+  ]
+ },
+ "two_windows/background": {
+  "started": true,
+  "finished": true,
+  "inputs": {
+   "101": [
+    [
+     "key_down",
+     69
+    ],
+    [
+     "key_up",
+     69
+    ],
+    [
+     "mouse_down",
+     "left",
+     400,
+     300
+    ],
+    [
+     "mouse_up",
+     "left",
+     400,
+     300
+    ]
+   ],
+   "102": [
+    [
+     "key_down",
+     69
+    ],
+    [
+     "key_up",
+     69
+    ],
+    [
+     "mouse_down",
+     "left",
+     160,
+     120
+    ],
+    [
+     "mouse_up",
+     "left",
+     160,
+     120
+    ]
+   ]
+  },
+  "sessions": {
+   "101": [
+    "enter",
+    "exit"
+   ],
+   "102": [
+    "enter",
+    "exit"
+   ]
+  },
+  "event_names": [
+   "finished",
+   "progress",
+   "progress",
+   "started"
+  ]
+ }
+}
