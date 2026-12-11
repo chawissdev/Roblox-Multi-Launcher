@@ -24,3 +24,6 @@ htmlcov/
 Thumbs.db
 desktop.ini
 *.log
+
+# Claude Code local files (settings, session worktrees)
+.claude/
