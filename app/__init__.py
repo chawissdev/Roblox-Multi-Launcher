@@ -16,7 +16,7 @@ def main(argv=None):
     error_log.install()
 
     # A second copy on the same data dir would overwrite the first one's accounts on save.
-    from app.system import single_instance
+    from app.platform import single_instance  # named mutex on Windows, flock on macOS
 
     instance = single_instance.acquire(data_dir)
     if not instance.acquired:

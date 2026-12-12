@@ -1058,8 +1058,9 @@ class WindowsUtils:
         1) Tracked PIDs + child processes spawned by them (parent_pid in tracked_pids)
         2) Command line containing `browserTrackerId`
         3) Roblox `.log` file mapped via RobloxCrashHandler.exe containing `tracker_id` or local `user_id`
+        The macOS backend (app/system/mac/window_utils.py) reuses this with its own process and log maps.
         """
-        if not self.is_windows:
+        if not (self.is_windows or getattr(self, "is_mac", False)):
             return []
         with self.scan_cache():
             proc_map = self._enum_roblox_process_map()

@@ -28,12 +28,11 @@ ALLOWED_LONG_FUNCTIONS = {
     "app/system/win_utils.py::WindowsUtils._init_winapi": 147,
     "app/system/win_utils.py::WindowsUtils.enable_multi_roblox": 107,
     "app/tools/probe_input.py::main": 106,
-    "app/ui/controllers/accounts.py::AccountsMixin._add_account": 81,
     "app/ui/controllers/launch.py::LaunchMixin._run_launch_thread": 103,
     "app/ui/controllers/macros.py::MacrosMixin._toggle_macro_record": 90,
     "app/ui/dialogs/monitor_window.py::MonitorWindow._poll_once": 139,
     "app/ui/dialogs/monitor_window.py::MonitorWindow._poll_once.worker": 112,
-    "app/ui/main_window.py::RobloxLauncherApp.__init__": 136,
+    "app/ui/main_window.py::RobloxLauncherApp.__init__": 130,
 }
 
 # `except Exception: pass` (or BaseException) with nothing else in the body.

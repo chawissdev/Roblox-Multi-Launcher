@@ -4,9 +4,12 @@ import tkinter as tk
 
 from app.config import FONTS, THEME
 from app.core.profiles import PROFILE_ORDER, PROFILES
+from app.platform import USER_PROTECTION_NAME, feature_unavailable
 from app.ui.scrolling import make_scroll_area
 from app.ui.theme import (
     attach_tooltip,
+    disable_unavailable,
+    hide_unavailable,
     make_btn,
     make_check,
     make_entry,
@@ -35,9 +38,13 @@ class SettingsView(tk.Frame):
     def _build_ui(self):
         # Scrollable container so compact/resized heights never clip settings
         self.canvas, self.inner = make_scroll_area(self, THEME["bg"])
-        self._build_profile_section()
+        # Profiles only set FFlags/FPS and Trim RAM: on macOS neither exists, so both sections are left out.
+        fflags_here = not feature_unavailable(self.app.win_utils, "fflags")
+        if fflags_here:
+            self._build_profile_section()
         self._build_launch_section()
-        self._build_fflags_section()
+        if fflags_here:
+            self._build_fflags_section()
         self._build_privacy_section()
 
     def _build_profile_section(self):
@@ -88,6 +95,9 @@ class SettingsView(tk.Frame):
             r1, textvariable=self.app.status_773_var, bg=THEME["card"], fg=THEME["fg_muted"], font=FONTS["sm"]
         )
         self.status_773_lbl.pack(side="right", padx=(0, 6))
+        disable_unavailable(multi_chk, feature_unavailable(self.app.win_utils, "multi_instance"))
+        for widget in (lock_chk, retry_btn, self.status_773_lbl):
+            hide_unavailable(widget, feature_unavailable(self.app.win_utils, "fix_773"))
         self._build_launch_delay_row(s_sec)
         self._build_presence_row(s_sec)
 
@@ -219,7 +229,7 @@ class SettingsView(tk.Frame):
         attach_tooltip(
             pw_btn,
             "Set a master password for the saved accounts file, "
-            "or leave it blank to protect it with your Windows account instead.",
+            f"or leave it blank to protect it with your {USER_PROTECTION_NAME} instead.",
         )
         tk.Label(
             sec_row, textvariable=self.app.protection_var, bg=THEME["card"], fg=THEME["fg_muted"], font=FONTS["sm"]

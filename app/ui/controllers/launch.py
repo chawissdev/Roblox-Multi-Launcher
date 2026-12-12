@@ -65,6 +65,19 @@ class LaunchMixin:
             return
         self._run_launch_thread(sel)
 
+    def _mac_unowned_pids(self, other_snapshots: list) -> list:
+        """macOS single-instance fallback for a row showing ✕ whose client wasn't matched by PID/log."""
+        active = set(self.win_utils._enum_roblox_pids())
+        if not active:
+            return []
+        owned = set()
+        for pids, tracker_id, uid in other_snapshots:
+            owned.update(pids)
+            owned.update(
+                self.win_utils.find_roblox_pids_for_account(tracked_pids=pids, tracker_id=tracker_id, user_id=uid)
+            )
+        return sorted(active - owned)
+
     def _close_highlighted(self):
         sel = self.accounts_view.get_selected_indices()
         if not sel:
@@ -73,6 +86,13 @@ class LaunchMixin:
         if getattr(self, "_close_busy", False):
             return  # a Close Selected is already running
         # Snapshot on the Tk thread; the worker only reads this, never Tk or self.accounts.
+        chosen = [self.accounts[i] for i in sel if 0 <= i < len(self.accounts)]
+        chosen_ids = {id(a) for a in chosen}
+        others = [
+            (list(a.get("_pids") or []), a.get("_tracker_id") or "", str(a.get("user_id") or ""))
+            for a in self.accounts
+            if id(a) not in chosen_ids
+        ]
         jobs = [
             (
                 acc,
@@ -81,8 +101,9 @@ class LaunchMixin:
                 acc.get("_tracker_id") or "",
                 list(acc.get("_pids") or []),
                 acc.get("cookie") or "",
+                bool(acc.get("_was_launched") or acc.get("_status") in ("Running ✓", "Launched ✓")),
             )
-            for acc in (self.accounts[i] for i in sel if 0 <= i < len(self.accounts))
+            for acc in chosen
         ]
         self._close_busy = True
         self._set_status(f"Closing {len(jobs)} account(s)…")
@@ -94,7 +115,7 @@ class LaunchMixin:
             total_closed = 0
             try:
                 with scan_session(self.win_utils):
-                    for acc, uname, uid, tracker_id, tracked_pids, cookie in jobs:
+                    for acc, uname, uid, tracker_id, tracked_pids, cookie, was_launched in jobs:
                         resolved_uid = ""
                         candidate_pids = self.win_utils.find_roblox_pids_for_account(
                             tracked_pids=tracked_pids, tracker_id=tracker_id, user_id=uid
@@ -109,6 +130,8 @@ class LaunchMixin:
                                 candidate_pids = self.win_utils.find_roblox_pids_for_account(
                                     tracked_pids=tracked_pids, tracker_id=tracker_id, user_id=resolved_uid
                                 )
+                        if not candidate_pids and was_launched and getattr(self.win_utils, "is_mac", False):
+                            candidate_pids = self._mac_unowned_pids(others)
                         closed = (
                             self.win_utils.close_roblox_pids_graceful(candidate_pids, cleanup_tray=False)
                             if candidate_pids

@@ -1,0 +1,2 @@
+# The macOS launcher is a bash script: keep LF line endings on every checkout.
+*.command text eol=lf

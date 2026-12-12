@@ -3,22 +3,22 @@
 import tkinter as tk
 
 from app.config import THEME
+from app.ui.keys import bind_right_click, shortcut_key, shortcut_sequence
 
 
 def _attach_universal_clipboard_shortcuts(widget, read_only: bool = False):
     """
-    Make Ctrl+C / Ctrl+V / Ctrl+X / Ctrl+A work on Windows even when the
+    Make Ctrl+C / Ctrl+V / Ctrl+X / Ctrl+A (Cmd on macOS) work even when the
     user's keyboard layout is switched to Thai (or any non-Latin layout),
     because Tkinter keysyms change with keyboard layout while virtual keycodes
-    (67=C, 86=V, 88=X, 65=A) stay constant.
+    (Windows 67=C, 86=V, 88=X, 65=A; see app.ui.keys) stay constant.
     """
     def on_ctrl_key(event):
-        kc = event.keycode
-        # 67 = C, 65 = A, 86 = V, 88 = X
-        if kc == 67:  # Ctrl+C
+        key = shortcut_key(event)
+        if key == "c":  # Ctrl+C
             widget.event_generate("<<Copy>>")
             return "break"
-        if kc == 65:  # Ctrl+A
+        if key == "a":  # Ctrl+A
             if isinstance(widget, tk.Text):
                 widget.tag_add("sel", "1.0", "end-1c")
                 widget.mark_set("insert", "1.0")
@@ -28,42 +28,42 @@ def _attach_universal_clipboard_shortcuts(widget, read_only: bool = False):
                 widget.icursor("end")
             return "break"
         if not read_only:
-            if kc == 86:  # Ctrl+V
+            if key == "v":  # Ctrl+V
                 widget.event_generate("<<Paste>>")
                 return "break"
-            if kc == 88:  # Ctrl+X
+            if key == "x":  # Ctrl+X
                 widget.event_generate("<<Cut>>")
                 return "break"
         return None
 
-    widget.bind("<Control-KeyPress>", on_ctrl_key)
+    widget.bind(shortcut_sequence(), on_ctrl_key)
 
 
 def install_global_entry_shortcuts(root: tk.Misc):
-    """Enable EN/TH Ctrl+A/C/V/X on every tk.Entry across the app (including built-in dialogs)."""
+    """Enable EN/TH Ctrl+A/C/V/X (Cmd on macOS) on every tk.Entry across the app (including built-in dialogs)."""
     def on_entry_ctrl(event):
         w = event.widget
         if not isinstance(w, tk.Entry):
             return None
-        kc = event.keycode
-        if kc == 67:  # Ctrl+C
+        key = shortcut_key(event)
+        if key == "c":  # Ctrl+C
             w.event_generate("<<Copy>>")
             return "break"
-        if kc == 65:  # Ctrl+A
+        if key == "a":  # Ctrl+A
             w.selection_range(0, "end")
             w.icursor("end")
             return "break"
         state = str(w.cget("state"))
         if state not in ("readonly", "disabled"):
-            if kc == 86:  # Ctrl+V
+            if key == "v":  # Ctrl+V
                 w.event_generate("<<Paste>>")
                 return "break"
-            if kc == 88:  # Ctrl+X
+            if key == "x":  # Ctrl+X
                 w.event_generate("<<Cut>>")
                 return "break"
         return None
 
-    root.bind_class("Entry", "<Control-KeyPress>", on_entry_ctrl)
+    root.bind_class("Entry", shortcut_sequence(), on_entry_ctrl)
 
 
 def _attach_entry_context_menu(entry: tk.Entry, read_only: bool = False):
@@ -135,5 +135,5 @@ def _attach_entry_context_menu(entry: tk.Entry, read_only: bool = False):
         entry.focus_set()
         menu.tk_popup(event.x_root, event.y_root)
 
-    entry.bind("<Button-3>", show_menu)
+    bind_right_click(entry, show_menu)
 

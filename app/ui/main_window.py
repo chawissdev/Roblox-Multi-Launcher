@@ -17,8 +17,9 @@ from app.config import (
 )
 from app.core import error_log
 from app.core.storage import AccountStorage
-from app.system.hotkeys import GlobalHotkeyManager
-from app.system.win_utils import WindowsUtils, apply_dark_titlebar
+from app.platform import GlobalHotkeyManager, WindowsUtils  # OS backends (same classes on Windows)
+from app.platform import feature_unavailable
+from app.system.win_utils import apply_dark_titlebar
 from app.ui.controllers.accounts import AccountsMixin
 from app.ui.controllers.fflags import FFlagsMixin
 from app.ui.controllers.launch import LaunchMixin
@@ -29,6 +30,7 @@ from app.ui.controllers.tools import WindowToolsMixin
 from app.ui.controllers.watcher import WatcherMixin
 from app.ui.dialogs.monitor_window import MonitorWindow
 from app.ui.icons import make_app_icon
+from app.ui.keys import shortcut_key
 from app.ui.main_layout import TAB_ORDER, MainLayoutMixin
 from app.ui.theme import elide_text, setup_minimal_styles
 
@@ -156,13 +158,7 @@ class RobloxLauncherApp(
         self._sync_macro_ui()
         self._settings_loaded = True
 
-        # Initialize background protections based on loaded settings
-        if self.multi_var.get():
-            ok, msg = self.win_utils.enable_multi_roblox()
-            self._set_status(msg, log=True)
-        if self.fix_773_var.get():
-            ok, msg = self.win_utils.enable_773_fix()
-            self._append_log(msg)
+        self._start_background_protections()
         self._update_773_status_label()
         self._rescan_roblox_version(silent=True)
 
@@ -214,11 +210,13 @@ class RobloxLauncherApp(
             pass
 
     def _on_tab_shortcut(self, event):
-        """Ctrl+1..5 → tab by position. Uses Windows virtual keycodes ('1'=0x31…'5'=0x35), which stay
-        the same under non-Latin layouts (keysyms change with the layout, like in clipboard.py)."""
+        """Ctrl+1..5 (Cmd on macOS) → tab by position. Uses the physical key (Windows virtual keycodes
+        '1'=0x31…'5'=0x35, macOS kVK codes), which stay the same under non-Latin layouts (keysyms
+        change with the layout, like in clipboard.py). See app.ui.keys."""
         if event.state & 0x0001:  # Shift held: leave Ctrl+Shift+digit to other bindings
             return None
-        idx = event.keycode - 0x31
+        digit = shortcut_key(event)
+        idx = int(digit) - 1 if digit.isdigit() else -1
         if 0 <= idx < len(TAB_ORDER):
             self._switch_tab(TAB_ORDER[idx])
             return "break"
@@ -279,7 +277,8 @@ class RobloxLauncherApp(
         else:
             self.nav_box.pack(side="left", after=self.refresh_btn)
             self.pill_macro.pack(side="left", padx=(2, 0), after=self.pill_watcher)
-            self.pill_fps.pack(side="left", padx=(2, 0), after=self.pill_macro)
+            if not feature_unavailable(self.win_utils, "fflags"):  # macOS: no FPS cap, so no FPS pill
+                self.pill_fps.pack(side="left", padx=(2, 0), after=self.pill_macro)
             self.launch_all_btn.configure(text="■ Stop" if self.is_launching else "▶ Launch", padx=8)
             self.mini_btn.configure(image=self._icons["mini"])
             self._sync_normal_minsize()

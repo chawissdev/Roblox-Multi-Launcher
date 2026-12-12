@@ -27,7 +27,8 @@ from app.core.macro_model import (
     build_loop_jump_map,
     vk_from_name,
 )
-from app.system.bg_input import BackgroundInput, ForegroundInput, high_res_event_wait, utf16_code_units
+from app.platform import ForegroundInput  # SendInput on Windows, Quartz CGEvent on macOS
+from app.system.bg_input import BackgroundInput, high_res_event_wait, utf16_code_units
 
 
 MACRO_DEBUG_LOGGER_NAME = "rml.macro_debug"
@@ -484,6 +485,17 @@ class MacroEngine:
                 break
         return items
 
+    def _on_mac(self) -> bool:
+        """True only for the macOS window backend (test mocks answer every attribute, so compare to True)."""
+        return getattr(self.win_utils, "is_mac", False) is True
+
+    def _run_snapshot(self, macro: Macro) -> Macro:
+        """Deep copy for one run. On macOS a Background macro runs in Foreground (the saved one is unchanged)."""
+        snap = copy.deepcopy(macro)
+        if snap.delivery_mode == "background" and self._on_mac():
+            snap.delivery_mode = "foreground"  # macOS cannot send input to a background window
+        return snap
+
     def _make_backend(self, delivery_mode: str):
         if self._input_factory is not None:
             return self._input_factory(delivery_mode)
@@ -500,7 +512,7 @@ class MacroEngine:
     ) -> list[int]:
         if explicit_hwnds is not None:
             return [int(h) for h in explicit_hwnds if int(h)]
-        if self.win_utils is None or not getattr(self.win_utils, "is_windows", False):
+        if self.win_utils is None or not (getattr(self.win_utils, "is_windows", False) or self._on_mac()):
             return []
         windows = self.win_utils._enum_roblox_windows()
         if not windows:
@@ -510,6 +522,9 @@ class MacroEngine:
         if scope == "all":
             return [int(hwnd) for hwnd, _ in windows]
 
+        if scope == "active_roblox" and self._on_mac():
+            fg = int(self.win_utils.foreground_window()[0])
+            return [fg] if fg in {int(h) for h, _ in windows} else []  # never an unrelated window (L7)
         if scope == "active_roblox":
             fg = int(self.win_utils.user32.GetForegroundWindow() or 0)
             get_anc = getattr(self.win_utils.user32, "GetAncestor", None)
@@ -646,7 +661,7 @@ class MacroEngine:
             return False, f"No target Roblox windows found for '{macro.name}'."
 
         # Snapshot macro so concurrent UI edits/recording never mutate an in-flight run
-        macro = copy.deepcopy(macro)
+        macro = self._run_snapshot(macro)
         # Pre-validate loop map before spawning threads
         jump_map = build_loop_jump_map(macro.steps)
 

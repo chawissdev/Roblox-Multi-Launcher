@@ -3,9 +3,10 @@
 import tkinter as tk
 from tkinter import font as tkfont, ttk
 
-from app.config import FONTS, THEME, ui_font
+from app.config import FONT_FAMILY, FONTS, THEME, font_size, ui_font
+from app.ui.keys import SHORTCUT_LABEL, bind_right_click, shortcut_sequence
 from app.ui.scrolling import register_wheel_scroll, schedule_clamped_scrollregion
-from app.ui.theme import attach_tooltip, format_short_target, make_btn
+from app.ui.theme import ButtonWidget, attach_tooltip, format_short_target, make_btn
 from app.ui.views.accounts_selection import AccountsSelectionMixin
 
 # Each row is about 10 native windows and its first layout costs ~13 ms, so with many accounts
@@ -29,7 +30,7 @@ class AccountsView(AccountsSelectionMixin, tk.Frame):
         self._last_canvas_w = 0
         self._row_refs = []
         self._more_rows_id = None  # pending background row build (after id)
-        self._name_font = tkfont.Font(root=self, family="Segoe UI", size=9, weight="bold")
+        self._name_font = tkfont.Font(root=self, family=FONT_FAMILY, size=font_size(9), weight="bold")
 
         self._build_ui()
 
@@ -181,7 +182,7 @@ class AccountsView(AccountsSelectionMixin, tk.Frame):
         self.rows_frame.bind("<Configure>", self._on_rows_configure)
         self.canvas.bind("<Configure>", self._on_canvas_configure)
         register_wheel_scroll(self.canvas, self.rows_frame, scrollbar=self.scrollbar)
-        self.canvas.bind("<Control-KeyPress>", self._on_ctrl_key)
+        self.canvas.bind(shortcut_sequence(), self._on_ctrl_key)
         self.canvas.bind("<Up>", lambda _e: self._move_selection(-1))
         self.canvas.bind("<Down>", lambda _e: self._move_selection(1))
         self.canvas.bind("<space>", self._on_space_key)
@@ -211,7 +212,7 @@ class AccountsView(AccountsSelectionMixin, tk.Frame):
         self.row_menu.add_command(label="Copy Map / Server Link", command=lambda: self.app._copy_tree_field("target"))
         self.row_menu.add_command(label="Copy Presence", command=lambda: self.app._copy_tree_field("presence"))
         self.row_menu.add_command(label="Copy Client Status", command=lambda: self.app._copy_tree_field("status"))
-        self.row_menu.add_command(label="Copy Full Row(s) (Ctrl+C)", command=self.app._copy_selected_rows)
+        self.row_menu.add_command(label=f"Copy Full Row(s) ({SHORTCUT_LABEL}+C)", command=self.app._copy_selected_rows)
 
     @staticmethod
     def _configure_columns(frame, mini: bool):
@@ -496,7 +497,7 @@ class AccountsView(AccountsSelectionMixin, tk.Frame):
         for w in bind_targets:
             w.bind("<Button-1>", lambda e, i=idx: self._select_row(i, e))
             w.bind("<Double-1>", lambda _e, i=idx: self._toggle_row_check(i))
-            w.bind("<Button-3>", lambda e, i=idx: self._on_row_right_click(i, e))
+            bind_right_click(w, lambda e, i=idx: self._on_row_right_click(i, e))
 
         ref = {
             "idx": idx,
@@ -638,7 +639,7 @@ class AccountsView(AccountsSelectionMixin, tk.Frame):
     def _build_action_button(self, row, idx: int):
         """Inline Launch / Close button."""
         act_col = 4 if self._mini_mode else 5
-        act_btn = tk.Button(
+        act_btn = ButtonWidget(
             row,
             text="▶",
             command=lambda i=idx: self._inline_action(i),

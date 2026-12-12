@@ -9,12 +9,15 @@ import time
 from tkinter import messagebox
 
 from app.config import THEME
-from app.core import dpapi
+from app.core import error_log
 from app.core.cdp_login import BrowserLoginHelper
 from app.core.roblox_api import RobloxAPI
-from app.core.storage import DamagedFileError
+from app.core.storage import USER_SCHEMES, DamagedFileError
+from app.platform import IS_MAC, USER_PROTECTION_NAME
+from app.platform import user_protect as dpapi  # per-user key protection (DPAPI on Windows)
 from app.ui.dialogs.account_dialog import AccountDialog
 from app.ui.dialogs.input_dialog import ask_string
+from app.ui.keys import SHORTCUT_LABEL
 from app.ui.theme import set_btn_colors
 
 logger = logging.getLogger(__name__)
@@ -122,7 +125,7 @@ class AccountsMixin:
             pw = self._ask_new_master_password(
                 "Create Master Password",
                 f"Set a master password (at least {MIN_MASTER_PASSWORD_LEN} characters) to encrypt your cookies,\n"
-                "or leave blank to protect them with your Windows account (no password needed):",
+                f"or leave blank to protect them with your {USER_PROTECTION_NAME} (no password needed):",
             )
             self.master_password = pw or ""
             self._save_accounts()
@@ -136,7 +139,7 @@ class AccountsMixin:
             self._handle_damaged_file(e)
             return
         scheme = self.storage.scheme(raw)
-        if scheme == "dpapi":
+        if scheme in USER_SCHEMES:
             try:
                 data = self.storage.decrypt_windows(raw)
             except ValueError:
@@ -174,7 +177,7 @@ class AccountsMixin:
             self._load_data(raw)
             try:
                 self._save_accounts()
-                self._append_log("Accounts file was not encrypted; it is now protected with your Windows account.")
+                self._append_log(f"Accounts file was not encrypted; it is now protected with your {USER_PROTECTION_NAME}.")
             except Exception as e:
                 self._append_log(f"WARNING: could not protect accounts file: {e}")
         self._update_protection_label()
@@ -191,7 +194,7 @@ class AccountsMixin:
                 messagebox.showerror(
                     "Password Too Short",
                     f"Use at least {MIN_MASTER_PASSWORD_LEN} characters, "
-                    "or leave it blank to use your Windows account instead.",
+                    f"or leave it blank to use your {USER_PROTECTION_NAME} instead.",
                     parent=self,
                 )
                 continue
@@ -210,11 +213,19 @@ class AccountsMixin:
 
     def _handle_unreadable_windows_file(self):
         """The file was protected by another Windows user/PC (or Windows was reinstalled)."""
+        if IS_MAC:
+            why = (
+                "This accounts file was protected by a different Mac user, Keychain or computer "
+                "(or on Windows), so it can't be opened here.\n\n"
+            )
+        else:
+            why = (
+                "This accounts file was protected by a different Windows account or PC "
+                "(or Windows was reinstalled), so it can't be opened here.\n\n"
+            )
         self._start_fresh_with_backup(
             "Cannot Unlock Accounts",
-            "This accounts file was protected by a different Windows account or PC "
-            "(or Windows was reinstalled), so it can't be opened here.\n\n"
-            "Start with an empty account list? The unreadable file will be kept as a .bak copy.",
+            why + "Start with an empty account list? The unreadable file will be kept as a .bak copy.",
             suffix="unreadable",
             log_label="Unreadable",
         )
@@ -249,7 +260,7 @@ class AccountsMixin:
         if self.master_password:
             text = "Protection: master password"
         elif dpapi.available():
-            text = "Protection: Windows account (no password)"
+            text = f"Protection: {USER_PROTECTION_NAME} (no password)"
         else:
             text = "Protection: none (file is not encrypted)"
         self.protection_var.set(text)
@@ -305,49 +316,7 @@ class AccountsMixin:
         def worker():
             try:
                 res = BrowserLoginHelper.login_and_get_cookie(self._add_login_cancel, on_status=on_status)
-
-                def on_success():
-                    self._add_login_running = False
-                    set_btn_colors(self.accounts_view.add_btn, THEME["blue"], text="+ Add")
-                    uname = res.get("username", "Unknown")
-                    uid = str(res.get("user_id", ""))
-                    cookie = res.get("cookie", "")
-
-                    # Update existing account if already in list, otherwise append new
-                    existing = None
-                    for acc in self.accounts:
-                        if (uid and str(acc.get("user_id") or "") == uid) or (
-                            uname and str(acc.get("username") or "").lower() == uname.lower()
-                        ):
-                            existing = acc
-                            break
-
-                    if existing is not None:
-                        existing["cookie"] = cookie
-                        existing["username"] = uname
-                        if uid:
-                            existing["user_id"] = uid
-                        action_msg = f"Updated cookie for existing account: {uname}"
-                    else:
-                        self.accounts.append(
-                            {
-                                "username": uname,
-                                "user_id": uid,
-                                "alias": "",
-                                "target": "",
-                                "job_id": "",
-                                "cookie": cookie,
-                                "enabled": True,
-                            }
-                        )
-                        action_msg = f"Added account via {browser_name}: {uname}"
-
-                    self._save_accounts()
-                    self._refresh_table()
-                    self._bring_to_front()
-                    self._set_status(action_msg, log=True)
-
-                self.after(0, on_success)
+                self.after(0, lambda: self._finish_browser_login(res, browser_name))
             except Exception as e:
                 err_msg = str(e)
 
@@ -359,6 +328,55 @@ class AccountsMixin:
                 self.after(0, on_error)
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _finish_browser_login(self, res: dict, browser_name: str):
+        """Tk thread: add (or update) the signed-in account and save. A failed save is reported, not lost."""
+        self._add_login_running = False
+        set_btn_colors(self.accounts_view.add_btn, THEME["blue"], text="+ Add")
+        uname = res.get("username", "Unknown")
+        uid = str(res.get("user_id", ""))
+        cookie = res.get("cookie", "")
+
+        # Update existing account if already in list, otherwise append new
+        existing = None
+        for acc in self.accounts:
+            if (uid and str(acc.get("user_id") or "") == uid) or (
+                uname and str(acc.get("username") or "").lower() == uname.lower()
+            ):
+                existing = acc
+                break
+
+        if existing is not None:
+            existing["cookie"] = cookie
+            existing["username"] = uname
+            if uid:
+                existing["user_id"] = uid
+            action_msg = f"Updated cookie for existing account: {uname}"
+        else:
+            self.accounts.append(
+                {
+                    "username": uname,
+                    "user_id": uid,
+                    "alias": "",
+                    "target": "",
+                    "job_id": "",
+                    "cookie": cookie,
+                    "enabled": True,
+                }
+            )
+            action_msg = f"Added account via {browser_name}: {uname}"
+
+        try:
+            self._save_accounts()
+        except Exception as exc:  # e.g. the macOS Keychain refused: say so instead of failing silently
+            reason = error_log.summary(exc)
+            logger.warning("Browser login: signed in as %s, but saving the accounts file failed: %s", uname, reason)
+            self._refresh_table()
+            self._set_status(f"Signed in as {uname}, but the accounts file could not be saved: {reason}", log=True)
+            return
+        self._refresh_table()
+        self._bring_to_front()
+        self._set_status(action_msg, log=True)
 
     def _add_account_manual(self):
         dlg = AccountDialog(self, "Add Roblox Account")
@@ -414,7 +432,7 @@ class AccountsMixin:
         if not sel:
             messagebox.showinfo(
                 "Select Account(s)",
-                "Highlight one or more accounts first (Ctrl+Click, Shift+Click, or Ctrl+A).",
+                f"Highlight one or more accounts first ({SHORTCUT_LABEL}+Click, Shift+Click, or {SHORTCUT_LABEL}+A).",
                 parent=self,
             )
             return

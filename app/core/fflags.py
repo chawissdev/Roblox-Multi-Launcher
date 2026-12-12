@@ -66,7 +66,12 @@ class ClientSettingsPatcher:
         Find installed Roblox version directories containing RobloxPlayerBeta.exe.
         Windows Registry active client path(s) always rank first (most authoritative),
         followed by other Versions/version-* folders sorted newest-first by mtime.
+        On macOS: each installed Roblox.app's Contents/MacOS folder (ClientSettings/ lives there).
         """
+        if sys.platform == "darwin":
+            from app.system.mac import paths as mac_paths
+
+            return mac_paths.roblox_client_dirs()
         candidates = []
         seen = set()
 
@@ -235,6 +240,10 @@ class ClientSettingsPatcher:
     @staticmethod
     def get_global_settings_path() -> str:
         """Locate Roblox's native GlobalBasicSettings_13.xml (honored by modern Roblox)."""
+        if sys.platform == "darwin":
+            from app.system.mac import paths as mac_paths
+
+            return mac_paths.global_basic_settings_path()
         local_app = os.environ.get("LOCALAPPDATA", "")
         if not local_app:
             return ""

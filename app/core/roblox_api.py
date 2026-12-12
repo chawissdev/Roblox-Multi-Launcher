@@ -53,7 +53,20 @@ class _RobloxOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_OPENER = urllib.request.build_opener(_RobloxOnlyRedirectHandler)
+def _build_opener():
+    """The opener for every Roblox request. macOS: python.org Python may have no root certificates, so
+    Apple's are loaded when needed (app/system/mac/certs.py); Windows: the default context, as before."""
+    handlers = [_RobloxOnlyRedirectHandler]
+    if sys.platform == "darwin":
+        from app.system.mac import certs
+
+        ctx = certs.https_context()
+        if ctx is not None:
+            handlers.append(urllib.request.HTTPSHandler(context=ctx))
+    return urllib.request.build_opener(*handlers)
+
+
+_OPENER = _build_opener()
 
 
 class RobloxAPI:
@@ -473,5 +486,32 @@ class RobloxAPI:
                 reason = e.strerror or type(e).__name__
                 raise OSError(f"Could not open Roblox (roblox-player protocol): {reason}") from None
             return details, tracker_id
-        raise RuntimeError("Launching Roblox client is only supported on Windows.")
+        if sys.platform == "darwin":
+            RobloxAPI._open_uri_mac(uri)
+            return details, tracker_id
+        raise RuntimeError("Launching Roblox client is only supported on Windows and macOS.")
+
+    @staticmethod
+    def _open_uri_mac(uri: str) -> None:
+        """Hand the roblox-player: URI to Roblox.app through LaunchServices (`/usr/bin/open`).
+
+        The URI holds a one-time auth ticket. subprocess errors (CalledProcessError, TimeoutExpired)
+        print the whole command, so they are replaced by a message without it, raised outside the
+        `except` block so the original error is not even kept as `__context__`.
+        """
+        import subprocess
+
+        from app.system.mac.paths import OPEN
+
+        reason = ""
+        try:
+            proc = subprocess.run([OPEN, uri], capture_output=True, timeout=30)
+            if proc.returncode != 0:
+                reason = f"open exit {proc.returncode}. Is Roblox installed in Applications?"
+        except subprocess.TimeoutExpired:
+            reason = "timed out"
+        except OSError as e:
+            reason = e.strerror or type(e).__name__
+        if reason:
+            raise OSError(f"Could not open Roblox (roblox-player protocol): {reason}")
 

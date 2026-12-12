@@ -85,6 +85,10 @@ def tk_event_to_key_name(event, *, allow_modifiers: bool = False) -> str | None:
         return _TK_KEYSYM_MAP[low]
     # On Windows, event.keycode is the Win32 VK code! Prefer it for Thai/non-EN keyboard layouts.
     kc = int(getattr(event, "keycode", 0) or 0)
+    if sys.platform == "darwin":  # Aqua Tk packs the Mac virtual keycode: translate it to the Win32 VK
+        from app.system.mac.keycodes import vk_from_tk_keycode
+
+        kc = vk_from_tk_keycode(kc) or 0
     mod_vks = (0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C)
     if 1 <= kc <= 0xFE and (allow_modifiers or kc not in mod_vks):
         try:
@@ -112,7 +116,9 @@ def tk_event_to_hotkey(event) -> str | None:
     if state & 0x0001:  # Shift
         mods |= MOD_SHIFT
     # On Windows Tk, 0x20000 is Alt and 0x0008 is NumLock (N4); only check 0x0008 on non-Windows.
-    if (state & 0x20000) or (sys.platform != "win32" and (state & 0x0008)):
+    # On macOS (Aqua) 0x0008 is Command and Option is Mod2 (0x0010).
+    alt_mask = 0x0010 if sys.platform == "darwin" else 0x0008
+    if (state & 0x20000) or (sys.platform != "win32" and (state & alt_mask)):
         mods |= MOD_ALT
     try:
         _, vk = parse_hotkey(key_name)

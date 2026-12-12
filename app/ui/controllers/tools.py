@@ -12,8 +12,9 @@ from tkinter import messagebox
 import app.config as app_config
 from app.config import FONTS, THEME
 from app.core import error_log
-from app.system import folder_acl
 from app.core.periodic import PERIODIC_INTERVAL_MS, periodic_enabled, periodic_result_message, periodic_status
+from app.platform import USER_PROTECTION_NAME, feature_unavailable
+from app.platform import folder_acl  # folder-permission backend (icacls on Windows)
 from app.ui.controllers.accounts import MIN_MASTER_PASSWORD_LEN
 from app.ui.dialogs.input_dialog import ask_choice, ask_string
 
@@ -23,6 +24,13 @@ logger = logging.getLogger(__name__)
 # because the app they build uses the real project folder as BASE_DIR.
 FOLDER_ACCESS_STARTUP_CHECK = True
 FOLDER_ACCESS_CHECK_DELAY_MS = 2000
+# Folder-warning wording on Windows; the macOS backend brings its own TEXTS.
+_WINDOWS_FOLDER_TEXTS = {
+    "others": "Other Windows accounts on this PC",
+    "restrict_who": "only your account (plus SYSTEM and Administrators)",
+    "only_me": "Only your Windows account, SYSTEM and Administrators",
+    "lose_access": "Other accounts on this PC lose access to it (including any second account of yours). ",
+}
 
 
 class WindowToolsMixin:
@@ -31,6 +39,30 @@ class WindowToolsMixin:
     # -----------------------------
     # Multi-Roblox, Hotkeys, Window Tools & Security
     # -----------------------------
+    def _apply_platform_limits(self):
+        """Switch off saved settings this OS cannot honour (none on Windows), before they are used."""
+        limits = (
+            ("multi_instance", ("multi_var",)),
+            ("fix_773", ("fix_773_var",)),
+            ("trim_ram", ("auto_trim_var", "auto_trim_10m_var")),
+            ("fflags", ("fps_enabled_var", "low_gfx_var", "mute_vol_var", "custom_fflags_var")),
+        )
+        for feature, var_names in limits:
+            if feature_unavailable(self.win_utils, feature):
+                for name in var_names:
+                    var = getattr(self, name)
+                    var.set("" if isinstance(var.get(), str) else False)  # custom FFlags path is text
+
+    def _start_background_protections(self):
+        """Startup: drop settings this OS cannot honour, then take the Multi-Roblox and Error 773 locks."""
+        self._apply_platform_limits()
+        if self.multi_var.get():
+            _ok, msg = self.win_utils.enable_multi_roblox()
+            self._set_status(msg, log=True)
+        if self.fix_773_var.get():
+            _ok, msg = self.win_utils.enable_773_fix()
+            self._append_log(msg)
+
     def _toggle_multi(self):
         if self.multi_var.get():
             ok, msg = self.win_utils.enable_multi_roblox()
@@ -135,13 +167,17 @@ class WindowToolsMixin:
             )
             if self.hotkeys_var.get():
                 if reg:
-                    msg = f"Hotkeys ON: F4/F6–F10 · {rec_hk}=Rec · {play_stop_hk}=Play/Stop"
+                    keys = "F6–F10" if feature_unavailable(self.win_utils, "trim_ram") else "F4/F6–F10"  # macOS: no F4
+                    msg = f"Hotkeys ON: {keys} · {rec_hk}=Rec · {play_stop_hk}=Play/Stop"
                     if failed:
                         bad = ", ".join(labels.get(i, str(i)) for i in failed)
                         msg += f" (busy: {bad})"
                     self._set_status(msg, log=True)
                 else:
-                    self._set_status(self._hotkeys_failed_message(failed, labels), log=True)
+                    problem = getattr(self.hotkey_mgr, "permission_problem", "")  # macOS Input Monitoring
+                    if not (isinstance(problem, str) and problem):
+                        problem = self._hotkeys_failed_message(failed, labels)
+                    self._set_status(problem, log=True)
             else:
                 self._set_status(
                     f"Launcher hotkeys OFF (Stop {play_stop_hk} stays active).",
@@ -151,7 +187,10 @@ class WindowToolsMixin:
             if self.hotkeys_var.get():
                 reg = self.hotkey_mgr.start()
                 if reg:
-                    self._set_status("Global Hotkeys active: F4=Trim, F6=Tiny, F7=Grid, F8=Show/Hide, F9=Min, F10=Restore", log=True)
+                    keys = "F4=Trim, F6=Tiny, F7=Grid, F8=Show/Hide, F9=Min, F10=Restore"
+                    if feature_unavailable(self.win_utils, "trim_ram"):
+                        keys = keys.replace("F4=Trim, ", "")  # macOS: Trim RAM is hidden
+                    self._set_status(f"Global Hotkeys active: {keys}", log=True)
                 else:
                     self._set_status("Could not register Global Hotkeys (keys may be in use by another app).", log=True)
             else:
@@ -238,15 +277,51 @@ class WindowToolsMixin:
                 else:
                     afk_windows = self.win_utils.anti_afk_roblox()
             trimmed = self.win_utils.trim_ram_roblox() if trim else None
+            if (
+                afk
+                and afk_windows == 0
+                and self._window_permission_problem(explain=False)
+                and (self.win_utils._enum_roblox_pids() or self.win_utils._enum_roblox_windows())
+            ):
+                self.after(0, lambda: self._set_status(self._window_permission_problem(explain=manual), log=True))
+                return
+            afk_note = getattr(self.win_utils, "last_afk_note", "") if afk and afk_windows == 0 else ""
+            if isinstance(afk_note, str) and afk_note:  # macOS only; WindowsUtils has none
+                self._set_status(f"Every 10 min: {afk_note}", log=True)
+                return
             if (manual or afk_windows or trimmed) and (afk_windows is not None or trimmed is not None):
                 self._set_status(periodic_result_message(trimmed, afk_windows), log=True)
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _window_permission_problem(self, explain: bool = True) -> str:
+        """macOS only: why window control and macros cannot work yet ("" when they can, always "" on Windows).
+
+        With `explain`, the full reason is shown once per session, then macOS's own prompt is requested.
+        Returns the reason's first line, for the status bar.
+        """
+        problem_fn = getattr(self.win_utils, "window_control_problem", None)
+        problem = problem_fn() if callable(problem_fn) else ""
+        if not isinstance(problem, str) or not problem:
+            return ""
+        if explain and not getattr(self, "_window_permission_explained", False):
+            self._window_permission_explained = True
+            messagebox.showinfo("Accessibility permission", problem, parent=self)
+            self.win_utils.request_window_control()
+        return problem.split("\n", 1)[0]
+
+    def _no_window_clients_msg(self) -> str:
+        """Status text when a window action touched nothing: on macOS that may be missing permission."""
+        if not self._window_permission_problem(explain=False):  # always the case on Windows: no extra scan
+            return "No Roblox clients found."
+        if not (self.win_utils._enum_roblox_pids() or self.win_utils._enum_roblox_windows()):
+            return "No Roblox clients found."
+        return self._window_permission_problem()
+
     def _arrange_tiny_windows(self, show_toast: bool = False):
         self._tiny_mode_active = True
         n = self.win_utils.arrange_roblox_windows(width=320, height=240)
-        msg = f"Shrunk {n} Roblox client(s) to Tiny 320x240." if n > 0 else "No Roblox clients found."
+        msg = f"Shrunk {n} Roblox client(s) to Tiny 320x240." if n > 0 else self._no_window_clients_msg()
         self._set_status(msg, log=True)
         if show_toast:
             self._show_toast(msg, duration_ms=1200)
@@ -254,14 +329,14 @@ class WindowToolsMixin:
     def _arrange_windows(self, show_toast: bool = False):
         self._tiny_mode_active = False
         n = self.win_utils.arrange_roblox_windows(width=800, height=600)
-        msg = f"Arranged {n} Roblox client(s) in 800x600 grid." if n > 0 else "No Roblox clients found."
+        msg = f"Arranged {n} Roblox client(s) in 800x600 grid." if n > 0 else self._no_window_clients_msg()
         self._set_status(msg, log=True)
         if show_toast:
             self._show_toast(msg, duration_ms=1200)
 
     def _minimize_all(self, show_toast: bool = False):
         n = self.win_utils.minimize_all_roblox()
-        msg = f"Minimized {n} Roblox window(s)." if n > 0 else "No Roblox clients found."
+        msg = f"Minimized {n} Roblox window(s)." if n > 0 else self._no_window_clients_msg()
         self._set_status(msg, log=True)
         if show_toast:
             self._show_toast(msg, duration_ms=1200)
@@ -273,14 +348,18 @@ class WindowToolsMixin:
             self.after(220, lambda: self.win_utils.arrange_roblox_windows(width=320, height=240))
             msg = f"Restored {n} Roblox window(s) in Tiny 320x240."
         else:
-            msg = f"Restored {n} Roblox window(s)." if n > 0 else "No Roblox clients found."
+            msg = f"Restored {n} Roblox window(s)." if n > 0 else self._no_window_clients_msg()
         self._set_status(msg, log=True)
         if show_toast:
             self._show_toast(msg, duration_ms=1200)
 
     def _trim_ram(self, show_toast: bool = False):
-        n = self.win_utils.trim_ram_roblox()
-        msg = f"Trimmed RAM for {n} Roblox client(s)." if n > 0 else "No Roblox clients found."
+        unavailable = feature_unavailable(self.win_utils, "trim_ram")
+        if unavailable:
+            msg = unavailable
+        else:
+            n = self.win_utils.trim_ram_roblox()
+            msg = f"Trimmed RAM for {n} Roblox client(s)." if n > 0 else "No Roblox clients found."
         self._set_status(msg, log=True)
         if show_toast:
             self._show_toast(msg, duration_ms=1200)
@@ -329,11 +408,12 @@ class WindowToolsMixin:
             return
         who = sorted({a.name for found in loose.values() for a in found})
         where = "\n".join(f"  {d}" for d in loose)
+        texts = getattr(folder_acl, "TEXTS", _WINDOWS_FOLDER_TEXTS)
         message = (
-            f"Other Windows accounts on this PC ({', '.join(who)}) can change files in:\n{where}\n\n"
+            f"{texts['others']} ({', '.join(who)}) can change files in:\n{where}\n\n"
             "They can't read your cookies (those are encrypted), but they could change the app's code "
             "or copy the encrypted accounts file to try passwords on it.\n\n"
-            "Restrict the folder so only your account (plus SYSTEM and Administrators) can use it?"
+            f"Restrict the folder so {texts['restrict_who']} can use it?"
         )
         choice = ask_choice(
             self,
@@ -353,12 +433,14 @@ class WindowToolsMixin:
             self._confirm_and_restrict_folders(list(loose))
 
     def _confirm_and_restrict_folders(self, dirs: list):
-        undo = "\n".join(f'  icacls "{d}" /reset /T' for d in dirs)
+        texts = getattr(folder_acl, "TEXTS", _WINDOWS_FOLDER_TEXTS)
+        undo_fn = getattr(folder_acl, "undo_command", None)  # macOS: chmod
+        undo = "\n".join(f"  {undo_fn(d)}" if callable(undo_fn) else f'  icacls "{d}" /reset /T' for d in dirs)
         if not messagebox.askyesno(
             "Restrict Folder Access",
-            "Only your Windows account, SYSTEM and Administrators will be able to open or change:\n"
+            f"{texts['only_me']} will be able to open or change:\n"
             + "\n".join(f"  {d}" for d in dirs)
-            + "\n\nOther accounts on this PC lose access to it (including any second account of yours). "
+            + f"\n\n{texts['lose_access']}"
             f"To undo later, run in a terminal:\n{undo}\n\nContinue?",
             parent=self,
         ):
@@ -405,7 +487,7 @@ class WindowToolsMixin:
         pw = self._ask_new_master_password(
             title,
             f"Enter a new master password (at least {MIN_MASTER_PASSWORD_LEN} characters),\n"
-            "or leave blank to protect accounts with your Windows account instead (no password):",
+            f"or leave blank to protect accounts with your {USER_PROTECTION_NAME} instead (no password):",
         )
         self._bring_to_front()
         if pw is None:
@@ -426,4 +508,4 @@ class WindowToolsMixin:
         if pw:
             self._set_status("Master password updated and accounts saved.", log=True)
         else:
-            self._set_status("Accounts are now protected by your Windows account (no password).", log=True)
+            self._set_status(f"Accounts are now protected by your {USER_PROTECTION_NAME} (no password).", log=True)

@@ -7,9 +7,9 @@ import tkinter as tk
 from tkinter import ttk
 
 from app.config import FONTS, THEME
-from app.system.monitor import SystemMonitor
+from app.platform import SystemMonitor, feature_unavailable
 from app.system.win_utils import apply_dark_titlebar, scan_session
-from app.ui.theme import attach_tooltip, make_btn, set_btn_colors
+from app.ui.theme import attach_tooltip, hide_unavailable, make_btn, set_btn_colors
 from app.ui.visibility import is_hidden
 
 logger = logging.getLogger(__name__)
@@ -119,6 +119,9 @@ class MonitorWindow(tk.Toplevel):
             self.temp_card,
             lambda: f"Source: {self.monitor._last_temp_source or 'Probing...'}\nClick to re-check CPU temperature sensor",
         )
+        if not getattr(self.monitor, "has_cpu_temperature", True):
+            self.temp_card.grid_remove()  # macOS: no CPU temperature API, so no card
+            cards.columnconfigure(2, weight=0, uniform="")
 
     def _build_controls_bar(self):
         # 2) Middle Bar (Roblox Totals + Controls)
@@ -139,6 +142,7 @@ class MonitorWindow(tk.Toplevel):
         trim_btn = make_btn(bar, "Trim", self._trim_and_refresh, bg=THEME["purple"], padx=7, pady=1, font_size=8)
         trim_btn.pack(side="right")
         attach_tooltip(trim_btn, "Trim RAM working set of all running Roblox processes")
+        hide_unavailable(trim_btn, feature_unavailable(self.app.win_utils, "trim_ram"))
 
     def _build_process_table(self):
         # 3) Per-Account Table

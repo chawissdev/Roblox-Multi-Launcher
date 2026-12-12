@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from app.config import FONTS, THEME
+from app.ui.keys import bind_right_click
 from app.ui.theme import attach_tooltip, make_btn, make_check, make_entry, make_section
 
 
@@ -238,7 +239,7 @@ class ServersView(tk.Frame):
         self.server_menu.add_command(label="Copy Job ID", command=self.app._copy_selected_server_job)
         self.server_menu.add_command(label="Apply Job ID to Selected Accounts", command=self.app._apply_server_job_to_selected)
         self.server_menu.add_command(label="▶ Launch Selected Accounts Here", command=self.app._launch_selected_to_server)
-        self.server_tree.bind("<Button-3>", self.app._on_server_tree_right_click)
+        bind_right_click(self.server_tree, self.app._on_server_tree_right_click)
 
     def update_empty_hint(self, text: str | None = None):
         if text is not None:

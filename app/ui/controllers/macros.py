@@ -34,7 +34,7 @@ from app.core.macro_storage import (
     SchemaVersionError,
 )
 from app.services.macro_engine import MacroEngine
-from app.system.input_recorder import DEFAULT_IGNORED_HOTKEYS, InputRecorder, pick_point_once
+from app.platform import DEFAULT_IGNORED_HOTKEYS, InputRecorder, feature_unavailable, pick_point_once
 from app.ui.dialogs.input_dialog import ask_string
 from app.ui.dialogs.macro_step_dialog import ask_hotkey, ask_macro_step
 from app.ui.views.macros_view import (
@@ -60,6 +60,14 @@ LAUNCHER_HOTKEYS = (
     (5, 0x78, "F9", "Min"),
     (6, 0x79, "F10", "Restore"),
 )
+
+
+def launcher_hotkeys(win_utils) -> tuple:
+    """LAUNCHER_HOTKEYS this OS can use: on macOS F4 (Trim RAM) is left out, as Trim RAM is hidden there."""
+    if feature_unavailable(win_utils, "trim_ram"):
+        return tuple(hk for hk in LAUNCHER_HOTKEYS if hk[3] != "Trim")
+    return LAUNCHER_HOTKEYS
+
 
 # Reserved launcher hotkeys (F4, F6-F10) that per-macro hotkeys must not overwrite
 LAUNCHER_HOTKEY_NAMES = frozenset(name for _id, _vk, name, _label in LAUNCHER_HOTKEYS)
@@ -565,7 +573,7 @@ class MacrosMixin:
     @staticmethod
     def _default_macro_dialog_dir() -> str:
         """Keep Import/Export dialogs away from the project folder containing accounts.enc.json (L5)."""
-        if os.path.abspath(app_config.DATA_DIR) != os.path.abspath(app_config.BASE_DIR):
+        if os.path.abspath(app_config.DATA_DIR) != os.path.abspath(app_config.default_data_dir()):
             return app_config.DATA_DIR
         docs = os.path.join(os.path.expanduser("~"), "Documents")
         return docs if os.path.isdir(docs) else os.path.expanduser("~")
@@ -898,7 +906,7 @@ class MacrosMixin:
         }
         return {
             hk_id: (vk, lambda action=actions[hk_id]: self.after(0, action))
-            for hk_id, vk, _name, _label in LAUNCHER_HOTKEYS
+            for hk_id, vk, _name, _label in launcher_hotkeys(getattr(self, "win_utils", None))
         }
 
     def _build_all_hotkey_bindings(self, include_launcher: bool | None = None) -> tuple[dict, dict[int, str]]:
@@ -909,7 +917,8 @@ class MacrosMixin:
 
         if all_on:
             bindings.update(self._launcher_hotkey_bindings())
-            labels.update({hk_id: f"{name} ({label})" for hk_id, _vk, name, label in LAUNCHER_HOTKEYS})
+            launcher = launcher_hotkeys(getattr(self, "win_utils", None))
+            labels.update({hk_id: f"{name} ({label})" for hk_id, _vk, name, label in launcher})
 
             rec_hk = self.macro_settings.get("record_hotkey", "F11")
             if rec_hk:
@@ -1193,7 +1202,7 @@ class MacrosMixin:
             return
 
         # Prefer currently foreground Roblox window, else first non-minimized, else first visible
-        fg = int(self.win_utils.user32.GetForegroundWindow() or 0) if self.win_utils.is_windows else 0
+        fg = self._foreground_hwnd()
         target_info = (
             next((w for w in windows if w["hwnd"] == fg), None)
             or next((w for w in windows if not w.get("is_minimized")), None)
@@ -1274,7 +1283,9 @@ class MacrosMixin:
             steps=test_steps,
         )
         ok, msg = self._start_macro(probe_macro, accounts=self.accounts)
-        if ok and mode == "background":
+        if ok and mode == "background" and getattr(self.win_utils, "is_mac", False) is True:
+            msg += " (macOS runs it in Foreground.)"
+        elif ok and mode == "background":
             msg += " (Note: Roblox ignores PostMessageW in background; switch to Foreground if no effect.)"
         self.macro_status_var.set(msg)
         self._set_status(msg, log=True)
@@ -1283,8 +1294,20 @@ class MacrosMixin:
     # -----------------------------
     # Timers & Shutdown (Tk main thread only)
     # -----------------------------
+    def _foreground_hwnd(self) -> int:
+        """The frontmost window handle (a CGWindowID on macOS), or 0."""
+        if self.win_utils.is_windows:
+            return int(self.win_utils.user32.GetForegroundWindow() or 0)
+        if getattr(self.win_utils, "is_mac", False) is True:
+            return int(self.win_utils.foreground_window()[0])
+        return 0
+
     def _start_macro(self, macro, **kwargs):
         """Start a macro on the engine and poll its events at full speed while it runs."""
+        permission_fn = getattr(self, "_window_permission_problem", None)
+        problem = permission_fn() if callable(permission_fn) else ""  # macOS Accessibility; "" on Windows
+        if problem:
+            return False, problem
         ok, msg = self.macro_engine.start_macro(macro, **kwargs)
         if ok:
             self._ensure_fast_macro_poll()

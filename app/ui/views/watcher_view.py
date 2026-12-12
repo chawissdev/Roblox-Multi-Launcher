@@ -6,7 +6,16 @@ from tkinter import ttk
 from app.config import FONTS, THEME
 from app.ui.controllers.watcher import WATCHER_SERVER_OPTIONS
 from app.ui.scrolling import guard_combo_wheel, make_scroll_area
-from app.ui.theme import attach_tooltip, make_btn, make_check, make_entry, make_section, restrict_number_entry
+from app.platform import feature_unavailable
+from app.ui.theme import (
+    attach_tooltip,
+    hide_unavailable,
+    make_btn,
+    make_check,
+    make_entry,
+    make_section,
+    restrict_number_entry,
+)
 
 
 class WatcherView(tk.Frame):
@@ -164,6 +173,7 @@ class WatcherView(tk.Frame):
         trim10_chk = make_check(p_row, "Trim RAM", self.app.auto_trim_10m_var, cmd=self.app._toggle_periodic_tasks)
         trim10_chk.pack(side="left", padx=(0, 14))
         attach_tooltip(trim10_chk, "Every 10 minutes, free memory from all Roblox clients (they keep running).")
+        hide_unavailable(trim10_chk, feature_unavailable(self.app.win_utils, "trim_ram"))
         afk_chk = make_check(p_row, "Anti-AFK", self.app.anti_afk_10m_var, cmd=self.app._toggle_periodic_tasks)
         afk_chk.pack(side="left", padx=(0, 14))
         attach_tooltip(
@@ -180,7 +190,8 @@ class WatcherView(tk.Frame):
 
     def _build_tools_section(self, body):
         # Section 3: Window Manager & RAM Tools
-        t_sec = make_section(body, "WINDOW MANAGER & RAM")
+        no_trim = feature_unavailable(self.app.win_utils, "trim_ram")  # "" on Windows
+        t_sec = make_section(body, "WINDOW MANAGER" if no_trim else "WINDOW MANAGER & RAM")
         t_sec.pack_configure(pady=(0, 0))
         t_sec.configure(pady=6)
 
@@ -204,6 +215,8 @@ class WatcherView(tk.Frame):
             ("✕ Close All Roblox", self.app._close_all_roblox, THEME["red_dark"], True,
              "Force-close every running Roblox client, for all accounts."),
         ]
+        if no_trim:
+            tools = [t for t in tools if t[1] != self.app._trim_ram]  # macOS: Trim RAM is hidden
         for i, (label, cmd, fill, bold, tip) in enumerate(tools):
             row, col = divmod(i, 3)
             btn = make_btn(grid, label, cmd, bg=fill, bold=bold, pady=3)
@@ -225,12 +238,14 @@ class WatcherView(tk.Frame):
         )
         auto_trim_chk.pack(side="left")
         attach_tooltip(auto_trim_chk, "Free memory from each Roblox client during its first seconds after launch.")
+        no_trim = hide_unavailable(auto_trim_chk, feature_unavailable(self.app.win_utils, "trim_ram"))
 
         opt2 = tk.Frame(t_sec, bg=THEME["card"])
         opt2.pack(fill="x")
+        hotkeys = "F4=Trim, F6=Tiny, F7=Grid, F8=Show/Hide, F9=Min, F10=Restore"
         make_check(
             opt2,
-            "Global Hotkeys (F4=Trim, F6=Tiny, F7=Grid, F8=Show/Hide, F9=Min, F10=Restore)",
+            f"Global Hotkeys ({hotkeys.replace('F4=Trim, ', '') if no_trim else hotkeys})",
             self.app.hotkeys_var,
             cmd=self.app._toggle_hotkeys,
             font_size=8,

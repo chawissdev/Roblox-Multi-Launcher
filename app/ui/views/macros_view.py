@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from app.config import FONTS, THEME
+from app.platform import feature_unavailable
 from app.ui.scrolling import guard_combo_wheel, make_scroll_area
 from app.ui.theme import attach_tooltip, make_btn, make_check, make_entry, make_section, set_btn_colors
 
@@ -182,10 +183,11 @@ class MacrosView(tk.Frame):
         r1.pack(fill="x", pady=(0, 3))
 
         tk.Label(r1, text="Mode:", bg=THEME["card"], fg=THEME["fg_dim"], font=FONTS["sm"]).pack(side="left")
+        no_background = feature_unavailable(self.app.win_utils, "background_input")  # "" on Windows
         mode_cb = ttk.Combobox(
             r1,
             textvariable=self.app.macro_mode_var,
-            values=list(DELIVERY_LABELS.values()),
+            values=[DELIVERY_LABELS["foreground"]] if no_background else list(DELIVERY_LABELS.values()),
             state="readonly",
             width=27,
             style="Minimal.TCombobox",
@@ -193,10 +195,13 @@ class MacrosView(tk.Frame):
         mode_cb.pack(side="left", padx=(4, 6))
         mode_cb.bind("<<ComboboxSelected>>", lambda _e: self.app._on_macro_config_changed())
         self._guard_combo_wheel(mode_cb)
+        fg_tip = "Foreground focuses each target Roblox window (round-robin on multi-window) and restores focus/cursor.\n"
         attach_tooltip(
             mode_cb,
-            "Foreground focuses each target Roblox window (round-robin on multi-window) and restores focus/cursor.\n"
-            "Background (Experimental) only works for chat/simple keys; movement, camera, and 3D clicks usually require Foreground.",
+            fg_tip + no_background
+            if no_background
+            else fg_tip
+            + "Background (Experimental) only works for chat/simple keys; movement, camera, and 3D clicks usually require Foreground.",
         )
 
         tk.Label(r1, text="Target:", bg=THEME["card"], fg=THEME["fg_dim"], font=FONTS["sm"]).pack(side="left")

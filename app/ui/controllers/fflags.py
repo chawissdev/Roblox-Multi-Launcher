@@ -6,6 +6,7 @@ from tkinter import filedialog, messagebox
 from app.config import THEME
 from app.core.fflags import ClientSettingsPatcher
 from app.core.profiles import PROFILES, detect_profile
+from app.platform import feature_unavailable
 
 
 class FFlagsMixin:
@@ -29,7 +30,14 @@ class FFlagsMixin:
             if view is not None and hasattr(view, "set_773_status_color"):
                 view.set_773_status_color(THEME["fg_muted"])
 
+    def _hidden_here(self, feature: str) -> bool:
+        """macOS: the 773 fix and FFlags are hidden there, so their handlers do nothing (always False on Windows)."""
+        return bool(feature_unavailable(getattr(self, "win_utils", None), feature))
+
     def _toggle_773_fix(self):
+        if self._hidden_here("fix_773"):
+            self.fix_773_var.set(False)
+            return
         if self.fix_773_var.get():
             _, msg = self.win_utils.enable_773_fix()
             self._set_status(msg, log=True)
@@ -40,6 +48,8 @@ class FFlagsMixin:
         self._on_setting_changed()
 
     def _retry_773_lock(self):
+        if self._hidden_here("fix_773"):
+            return
         self.fix_773_var.set(True)
         _, msg = self.win_utils.enable_773_fix()
         self._set_status(msg, log=True)
@@ -47,6 +57,8 @@ class FFlagsMixin:
         self._on_setting_changed()
 
     def _rescan_roblox_version(self, silent: bool = False, ver_dir=None):
+        if self._hidden_here("fflags"):
+            return
         xml_path = ClientSettingsPatcher.get_global_settings_path()
         summary = ClientSettingsPatcher.read_global_settings_summary(xml_path)
         if ver_dir is None:
@@ -92,6 +104,8 @@ class FFlagsMixin:
 
     def _apply_profile(self, key: str):
         """Set every toggle a profile controls, then apply it to Roblox right away."""
+        if self._hidden_here("fflags"):
+            return
         profile = PROFILES[key]
         variables = self._profile_vars()
         for name, value in profile.settings.items():
@@ -124,6 +138,8 @@ class FFlagsMixin:
         self._on_setting_changed()
 
     def _apply_fflags_now(self, auto_graphics: bool = False, restore_volume: bool = False):
+        if self._hidden_here("fflags"):
+            return
         try:
             fps_val = int(self.fps_value_var.get().strip() or "60")
         except ValueError:
@@ -168,6 +184,8 @@ class FFlagsMixin:
             messagebox.showerror("Settings Error", combined, parent=self)
 
     def _reset_fflags_now(self):
+        if self._hidden_here("fflags"):
+            return
         msgs = []
         _, msg_xml = ClientSettingsPatcher.reset_global_settings()
         msgs.append(msg_xml)

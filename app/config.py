@@ -5,10 +5,20 @@ import sys
 
 APP_TITLE = "Roblox Multi-Account Launcher"
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MAC_DATA_DIR_NAME = "Roblox Multi-Launcher"
+
+
+def default_data_dir(platform: str | None = None) -> str:
+    """Data folder when no override is given: the code folder (`BASE_DIR`) on Windows, as always;
+    `~/Library/Application Support/Roblox Multi-Launcher` on macOS, the per-user place for app data
+    (keeps accounts out of a cloned or downloaded code folder)."""
+    if (platform or sys.platform) == "darwin":
+        return os.path.join(os.path.expanduser("~"), "Library", "Application Support", MAC_DATA_DIR_NAME)
+    return BASE_DIR
 
 
 def resolve_data_dir(argv=None, env=None) -> str:
-    """Resolve data directory from CLI `--data-dir`, env `RML_DATA_DIR`, or `BASE_DIR`."""
+    """Resolve data directory from CLI `--data-dir`, env `RML_DATA_DIR`, or `default_data_dir()`."""
     args = list(sys.argv[1:] if argv is None else argv)
     env_map = os.environ if env is None else env
     override = ""
@@ -23,7 +33,7 @@ def resolve_data_dir(argv=None, env=None) -> str:
         override = str(env_map.get("RML_DATA_DIR", "") or "").strip()
     if override:
         return os.path.abspath(os.path.expanduser(override))
-    return BASE_DIR
+    return default_data_dir()
 
 
 DATA_DIR = resolve_data_dir()
@@ -36,7 +46,7 @@ ERROR_LOG = os.path.join(DATA_DIR, "error.log")
 def configure_data_dir(data_dir: str) -> str:
     """Re-point module data paths (`DATA_DIR`, `DATA_FILE`, `MACROS_FILE`, `MACRO_DEBUG_LOG`, `ERROR_LOG`)."""
     global DATA_DIR, DATA_FILE, MACROS_FILE, MACRO_DEBUG_LOG, ERROR_LOG
-    resolved = os.path.abspath(os.path.expanduser(data_dir)) if data_dir else BASE_DIR
+    resolved = os.path.abspath(os.path.expanduser(data_dir)) if data_dir else default_data_dir()
     DATA_DIR = resolved
     DATA_FILE = os.path.join(DATA_DIR, "accounts.enc.json")
     MACROS_FILE = os.path.join(DATA_DIR, "macros.json")
@@ -87,12 +97,27 @@ THEME = {
 }
 
 # Typography: every widget font comes from here (no inline ("Segoe UI", n) tuples in app/ui).
-FONT_FAMILY = "Segoe UI"
-MONO_FAMILY = "Consolas"
+# Windows: Segoe UI / Consolas at the sizes below (unchanged). macOS: Helvetica Neue / Menlo, and
+# sizes scaled up, because Tk on macOS draws a point as one pixel (72 dpi) where Windows uses 96 dpi,
+# so the same number would look about 25 % smaller.
+if sys.platform == "darwin":
+    FONT_FAMILY = "Helvetica Neue"
+    MONO_FAMILY = "Menlo"
+    FONT_SCALE = 1.3
+else:
+    FONT_FAMILY = "Segoe UI"
+    MONO_FAMILY = "Consolas"
+    FONT_SCALE = 1.0
+
+
+def font_size(size: int) -> int:
+    """Point size for this OS (the number itself on Windows)."""
+    return size if FONT_SCALE == 1.0 else max(1, round(size * FONT_SCALE))
 
 
 def ui_font(size: int, weight: str = "normal") -> tuple:
     """Font tuple for dynamic sizes/weights; prefer the named FONTS entries when one fits."""
+    size = font_size(size)
     return (FONT_FAMILY, size, weight) if weight != "normal" else (FONT_FAMILY, size)
 
 
@@ -105,7 +130,7 @@ FONTS = {
     "md": ui_font(10),
     "lg_bold": ui_font(12, "bold"),
     "title": ui_font(13, "bold"),
-    "mono": (MONO_FAMILY, 8),
+    "mono": (MONO_FAMILY, font_size(8)),
 }
 
 WINDOW_NORMAL_SIZE = (660, 520)

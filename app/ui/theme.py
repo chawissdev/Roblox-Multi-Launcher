@@ -1,6 +1,7 @@
 """Minimal dark theme, ttk styles, and compact UI widget factories."""
 
 import re
+import sys
 import tkinter as tk
 from tkinter import ttk
 import urllib.parse
@@ -12,6 +13,7 @@ from app.ui.clipboard import (
     _attach_universal_clipboard_shortcuts,
     install_global_entry_shortcuts,
 )
+from app.ui.keys import SHORTCUT_STATE, bind_right_click, shortcut_key
 
 
 def _shade_hex(color: str, delta: int) -> str | None:
@@ -149,6 +151,98 @@ def _style_scrollbar(style: ttk.Style):
     )
 
 
+class FlatButton(tk.Label):
+    """macOS stand-in for tk.Button: the native Aqua button ignores `bg`/`activebackground`; a Label does not.
+
+    Takes the same options as the tk.Button calls in this app, `command` included, and has `invoke()`.
+    - **Pressed look:** while pressed it uses `activebackground`/`activeforeground`, like tk.Button.
+    - **Click:** fires on release over the button; pressing then leaving cancels it.
+    - **Keyboard:** Space or Return fires it when it has keyboard focus.
+    - **Disabled:** shows `disabledforeground` and ignores clicks.
+    Its bindings live on its own bindtag, so `unbind("<Enter>")` on the widget cannot remove them.
+    """
+
+    _TAG = "FlatButton"
+
+    def __init__(self, master=None, cnf=None, **kw):
+        kw = dict(cnf or {}, **kw)
+        self._command = kw.pop("command", None)
+        self._pressed = False
+        super().__init__(master, **kw)
+        tags = list(self.bindtags())
+        self.bindtags((tags[0], self._TAG, *tags[1:]))
+        if not self.bind_class(self._TAG):
+            self.bind_class(self._TAG, "<ButtonPress-1>", lambda e: e.widget._press(True))
+            self.bind_class(self._TAG, "<ButtonRelease-1>", lambda e: e.widget._release(e))
+            self.bind_class(self._TAG, "<Enter>", lambda e: e.widget._hover_pressed(True))
+            self.bind_class(self._TAG, "<Leave>", lambda e: e.widget._hover_pressed(False))
+            self.bind_class(self._TAG, "<KeyPress-space>", lambda e: e.widget.invoke())
+            self.bind_class(self._TAG, "<Return>", lambda e: e.widget.invoke())
+
+    def _enabled(self) -> bool:
+        return str(super().cget("state")) != "disabled"
+
+    def _press(self, down: bool) -> None:
+        self._pressed = down and self._enabled()
+        if self._pressed:
+            super().configure(state="active")
+
+    def _hover_pressed(self, inside: bool) -> None:
+        """Pointer left/re-entered while the button is held: drop/restore the pressed look."""
+        if self._pressed and self._enabled():
+            super().configure(state="active" if inside else "normal")
+
+    def _release(self, event) -> None:
+        was_pressed, self._pressed = self._pressed, False
+        if str(super().cget("state")) == "active":
+            super().configure(state="normal")
+        mapped = self.winfo_ismapped()
+        width = self.winfo_width() if mapped else self.winfo_reqwidth()
+        height = self.winfo_height() if mapped else self.winfo_reqheight()
+        inside = 0 <= event.x < width and 0 <= event.y < height
+        if was_pressed and inside:
+            self.invoke()
+
+    def invoke(self):
+        """Run `command` like tk.Button.invoke(): nothing when disabled."""
+        if self._enabled() and callable(self._command):
+            return self._command()
+        return None
+
+    def configure(self, cnf=None, **kw):
+        if isinstance(cnf, str):  # query form: configure("command")
+            if cnf == "command":
+                return ("command", "command", "Command", "", self._command)
+            return super().configure(cnf)
+        if cnf is None and not kw:
+            return super().configure()
+        kw = dict(cnf or {}, **kw)
+        if "command" in kw:
+            self._command = kw.pop("command")
+        return super().configure(**kw) if kw else None
+
+    config = configure
+
+    def cget(self, key):
+        if key == "command":
+            return self._command
+        return super().cget(key)
+
+    __getitem__ = cget
+
+    def __setitem__(self, key, value):
+        self.configure({key: value})
+
+
+# macOS draws tk.Button natively and ignores its colors, so buttons there are FlatButtons.
+USE_FLAT_BUTTONS = sys.platform == "darwin"
+
+
+def ButtonWidget(*args, **kwargs):  # noqa: N802 - stands in for the tk.Button class
+    """tk.Button on Windows (unchanged), FlatButton on macOS."""
+    return (FlatButton if USE_FLAT_BUTTONS else tk.Button)(*args, **kwargs)
+
+
 def make_btn(
     parent,
     text: str,
@@ -167,7 +261,7 @@ def make_btn(
     kwargs = {}
     if width is not None:
         kwargs["width"] = width
-    btn = tk.Button(
+    btn = ButtonWidget(
         parent,
         text=text,
         command=cmd,
@@ -406,8 +500,8 @@ def make_text_readonly_copyable(text_widget: tk.Text, on_copy=None, on_clear=Non
     _attach_universal_clipboard_shortcuts(text_widget, read_only=True)
 
     def on_key(event):
-        if event.state & 0x4:
-            if event.keycode in (67, 65):
+        if event.state & SHORTCUT_STATE:  # Ctrl (Cmd on macOS)
+            if shortcut_key(event) in ("c", "a"):
                 return None
             return "break"
         if event.keysym in ("Left", "Right", "Up", "Down", "Home", "End", "Prior", "Next", "Shift_L", "Shift_R", "Control_L", "Control_R"):
@@ -453,7 +547,7 @@ def make_text_readonly_copyable(text_widget: tk.Text, on_copy=None, on_clear=Non
         text_widget.focus_set()
         menu.tk_popup(event.x_root, event.y_root)
 
-    text_widget.bind("<Button-3>", show_menu)
+    bind_right_click(text_widget, show_menu)
 
 
 def format_short_target(target: str, job_id: str = "") -> str:
@@ -509,6 +603,26 @@ def center_dark_dialog(dlg: tk.Toplevel, parent) -> None:
         pass
     apply_dark_titlebar(dlg)
     dlg.bind("<Map>", lambda _e: apply_dark_titlebar(dlg), add="+")
+
+
+def disable_unavailable(widget, reason: str):
+    """Grey out a control this OS cannot support, with `reason` as its only tooltip ("" changes nothing)."""
+    if not reason:
+        return
+    widget.configure(state="disabled", cursor="")
+    widget.unbind("<Enter>")  # drop the normal tooltip and hover effect so only the reason shows
+    attach_tooltip(widget, reason)
+
+
+def hide_unavailable(widget, reason: str) -> bool:
+    """Remove a packed or gridded control this OS cannot support ("" changes nothing). True if hidden."""
+    if not reason:
+        return False
+    if widget.winfo_manager() == "grid":
+        widget.grid_remove()
+    else:
+        widget.pack_forget()
+    return True
 
 
 def attach_tooltip(widget, text_or_fn, delay_ms: int = 350):

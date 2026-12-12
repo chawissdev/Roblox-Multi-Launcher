@@ -3,6 +3,7 @@
 import tkinter as tk
 
 from app.config import THEME
+from app.ui.keys import SHORTCUT_STATE, shortcut_key
 from app.ui.scrolling import update_clamped_scrollregion
 
 
@@ -10,10 +11,11 @@ class AccountsSelectionMixin:
     """Mixed into AccountsView: uses its rows (`_row_refs`), `selected_indices`, `canvas` and `app`."""
 
     def _on_ctrl_key(self, event):
-        if event.keycode == 67:  # Ctrl+C
+        key = shortcut_key(event)  # physical key, so it works under a Thai layout too
+        if key == "c":  # Ctrl+C (Cmd+C on macOS)
             self.app._copy_selected_rows()
             return "break"
-        if event.keycode == 65:  # Ctrl+A
+        if key == "a":  # Ctrl+A (Cmd+A on macOS)
             self.selected_indices = set(range(len(self.app.accounts)))
             self.refresh()
             return "break"
@@ -70,7 +72,7 @@ class AccountsSelectionMixin:
 
     def _select_row(self, idx: int, event=None):
         self.canvas.focus_set()
-        ctrl = bool(event and (event.state & 0x4))
+        ctrl = bool(event and (event.state & SHORTCUT_STATE))  # Ctrl+click; Cmd+click on macOS
         shift = bool(event and (event.state & 0x1))
         if shift and self._last_clicked_idx is not None:
             lo, hi = sorted((self._last_clicked_idx, idx))

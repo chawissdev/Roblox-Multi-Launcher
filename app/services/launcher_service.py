@@ -4,6 +4,7 @@ import time
 
 from app.core.fflags import ClientSettingsPatcher
 from app.core.roblox_api import RobloxAPI
+from app.platform import feature_unavailable
 
 
 def snapshot_launch_options(app) -> dict:
@@ -43,11 +44,13 @@ def prepare_launch_environment(app, opts: dict = None):
         ok, msg = app.win_utils.enable_multi_roblox()
         if not ok:
             app._append_log(f"WARNING: {msg}")
-    if cfg["fix_773"] and not app.win_utils.is_773_fix_active():
+    if cfg["fix_773"] and not feature_unavailable(app.win_utils, "fix_773") and not app.win_utils.is_773_fix_active():
         ok, msg = app.win_utils.enable_773_fix()
         app._append_log(msg)
         app.after(0, app._update_773_status_label)
         app.after(0, app._update_header_pills)
+    if feature_unavailable(app.win_utils, "fflags"):
+        return  # macOS: FPS cap / graphics / FFlags are hidden and never written
 
     # Roblox wipes ClientSettings/ on every update, so re-apply custom FFlags before each launch.
     # When no custom JSON is configured, clean up legacy/denied flags across every installed
@@ -75,7 +78,7 @@ def run_post_launch_tasks(app, opts: dict, check_stop: bool = False):
     once at 15s (after DirectX/assets initialize) so EmptyWorkingSet avoids boot freezes.
     """
     do_min = bool(opts.get("auto_min"))
-    do_trim = bool(opts.get("auto_trim"))
+    do_trim = bool(opts.get("auto_trim")) and not feature_unavailable(getattr(app, "win_utils", None), "trim_ram")
     if not (do_min or do_trim):
         return []
     total_post_secs = 15 if do_trim else 10

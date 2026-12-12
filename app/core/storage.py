@@ -3,6 +3,9 @@
 File schemes (detected with AccountStorage.scheme):
 - "dpapi":    {"encrypted": true, "scheme": "dpapi", "blob": "<base64>"}
               Protected by the current Windows account; used when no master password is set.
+- "keychain": {"encrypted": true, "scheme": "keychain", "blob": "<base64>"}
+              macOS equivalent of "dpapi": a random key kept in the login Keychain (app.core.keychain).
+              Which of the two is written depends on the OS (app.platform.user_protect).
 - "password": {"encrypted": true, "v": 2, "kdf": "pbkdf2-sha256", "iter": 600000,
                "salt", "nonce", "ciphertext", "tag"}  (master password)
               Files without "v" are the older v1 format (see app.core.crypto); they are still
@@ -17,10 +20,20 @@ import json
 import os
 import secrets
 
-from app.core import dpapi
 from app.core.crypto import CURRENT_PARAMS, decrypt_with_key, encrypt_with_key, kdf_params, key_for
+from app.platform import user_protect  # per-user key protection: DPAPI on Windows, Keychain on macOS
 
-_REQUIRED_B64_FIELDS = {"dpapi": ("blob",), "password": ("salt", "nonce", "ciphertext", "tag")}
+_REQUIRED_B64_FIELDS = {
+    "dpapi": ("blob",),
+    "keychain": ("blob",),
+    "password": ("salt", "nonce", "ciphertext", "tag"),
+}
+USER_SCHEMES = ("dpapi", "keychain")  # protected by the OS user account, no password
+
+
+def user_scheme() -> str:
+    """The no-password scheme this OS writes ("dpapi" on Windows, "keychain" on macOS)."""
+    return getattr(user_protect, "SCHEME", "dpapi")
 
 
 class DamagedFileError(ValueError):
@@ -77,8 +90,8 @@ class AccountStorage:
 
     @staticmethod
     def scheme(raw: dict) -> str:
-        if raw.get("scheme") == "dpapi":
-            return "dpapi"
+        if raw.get("scheme") in USER_SCHEMES:
+            return raw["scheme"]
         if raw.get("encrypted"):
             return "password"
         return "plain"
@@ -116,12 +129,15 @@ class AccountStorage:
         return self._pw_key[2], self._pw_key[3]
 
     def decrypt_windows(self, raw: dict) -> dict:
-        """Decrypt a "dpapi" file. Raises ValueError if this Windows account cannot read it."""
+        """Decrypt a "dpapi" (Windows) or "keychain" (macOS) file. Raises ValueError if this OS
+        user cannot read it, including a file protected on the other OS."""
+        if self.scheme(raw) != user_scheme():
+            raise ValueError("This accounts file was protected by a user account on another operating system.")
         try:
             blob = base64.b64decode(raw["blob"], validate=True)
         except (KeyError, ValueError, TypeError) as e:
             raise ValueError(f"Corrupted Windows-protected accounts file: {e}") from e
-        plaintext = dpapi.unprotect(blob)
+        plaintext = user_protect.unprotect(blob)
         try:
             return json.loads(plaintext.decode("utf-8"))
         except ValueError as e:
@@ -136,9 +152,9 @@ class AccountStorage:
         if password:
             salt, key = self._password_key(password)
             out = encrypt_with_key(payload, salt, key, CURRENT_PARAMS)
-        elif dpapi.available():
-            blob = dpapi.protect(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
-            out = {"encrypted": True, "scheme": "dpapi", "blob": base64.b64encode(blob).decode("ascii")}
+        elif user_protect.available():
+            blob = user_protect.protect(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+            out = {"encrypted": True, "scheme": user_scheme(), "blob": base64.b64encode(blob).decode("ascii")}
         else:
             out = {"encrypted": False, "accounts": clean_accounts, "settings": settings}
         tmp = self.data_file + ".tmp"

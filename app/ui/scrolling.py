@@ -5,6 +5,7 @@ the labels/checkboxes drawn on it. Instead, one application-wide handler looks u
 under the pointer, walks up to the registered canvas that contains it, and scrolls that.
 """
 
+import sys
 import tkinter as tk
 from tkinter import ttk
 
@@ -15,10 +16,16 @@ _REGISTRY = {}  # canvas -> content frame inside it
 _INSTALLED = set()  # Tk interpreters that already have the global handler
 
 
-def wheel_steps(delta: int) -> int:
-    """Convert a Windows wheel delta (120 per notch) to scroll units; small touchpad deltas still move."""
+def wheel_steps(delta: int, platform: str | None = None) -> int:
+    """Convert a Windows wheel delta (120 per notch) to scroll units; small touchpad deltas still move.
+
+    macOS Tk 8.6 reports the wheel in lines (about +-1 per notch, more for a fast trackpad swipe), so
+    there the delta is the step count; Tk 8.7+/9 uses multiples of 120 on every OS, handled as on Windows.
+    """
     if delta == 0:
         return 0
+    if (platform or sys.platform) == "darwin" and abs(delta) < 120:
+        return -int(delta)
     steps = int(-delta / 120)
     if steps == 0:
         steps = -1 if delta > 0 else 1

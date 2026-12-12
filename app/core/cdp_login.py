@@ -19,6 +19,7 @@ import urllib.request
 if sys.platform == "win32":
     import winreg
 
+from app.core import error_log
 from app.core.roblox_api import RobloxAPI
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,19 @@ _LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _VERIFY_MAX_ATTEMPTS = 5  # per cookie value
 _VERIFY_RETRY_DELAY = 2.0  # seconds between attempts
 _PROFILE_PREFIX = "rbx_login_"
+# macOS: Edge/Chrome with a fresh profile can list a new-tab/welcome page before the login tab, and a
+# page socket only sees its own tab's cookies (InPrivate is a separate context), so the sign-in was
+# never seen. There the login keeps moving to the roblox.com tab once it exists. Windows keeps the
+# recorded behaviour (tests/golden/browser_login.json).
+_PREFER_ROBLOX_TAB = sys.platform == "darwin"
+
+
+def _is_roblox_page(url: str) -> bool:
+    try:
+        host = (urllib.parse.urlsplit(url or "").hostname or "").lower()
+    except ValueError:
+        return False
+    return host == "roblox.com" or host.endswith(".roblox.com")
 
 
 def cleanup_stale_login_profiles(max_age_sec: float = 600.0, tmp_root: str | None = None) -> int:
@@ -200,7 +214,11 @@ class BrowserLoginHelper:
 
     @staticmethod
     def find_browser():
-        """Locate an installed Chromium-based browser on Windows. Returns (name, path) or (None, None)."""
+        """Locate an installed Chromium-based browser (Windows or macOS). Returns (name, path) or (None, None)."""
+        if sys.platform == "darwin":
+            from app.system.mac import paths as mac_paths
+
+            return mac_paths.find_browser()
         if sys.platform != "win32":
             return None, None
 
@@ -322,6 +340,10 @@ class BrowserLoginHelper:
             session.open_browser(exe_path)
             session.connect(cancel_event)
             return session.wait_for_login(cancel_event, timeout_sec)
+        except Exception as exc:
+            # The trace for error.log: where the sign-in stopped (no cookie values in these messages).
+            logger.warning("Browser login with %s stopped: %s", browser_name, error_log.mask_secrets(str(exc)))
+            raise
         finally:
             session.cleanup()
 
@@ -344,6 +366,7 @@ class _LoginSession:
         # True while on the browser-level socket (reads every context); False once on a page socket.
         self.use_browser_ws = True
         self.browser_ws_url = ""
+        self.page_url = ""  # URL of the tab the page socket is attached to
         # A new cookie may not be active yet, or the check may hit a network blip / HTTP 429:
         # retry the same value a few times before giving up on it.
         self.verify_attempts: dict[str, int] = {}
@@ -399,6 +422,7 @@ class _LoginSession:
                         page_targets[0],
                     )
                     self.use_browser_ws = False
+                    self.page_url = picked[1]
                     return picked[0]
             except Exception:  # DevTools not up yet: poll again
                 pass
@@ -414,6 +438,8 @@ class _LoginSession:
         while time.time() < deadline and not cancel_event.is_set():
             if self.proc.poll() is not None:
                 raise RuntimeError("Login window was closed before completing sign-in.")
+            if _PREFER_ROBLOX_TAB:
+                self._prefer_roblox_tab()
             result = self._try_cookies(self._read_cookies())
             if result is not None:
                 return result
@@ -473,6 +499,25 @@ class _LoginSession:
             pass
         return ctx_ids
 
+    def _prefer_roblox_tab(self) -> None:
+        """macOS: move to the roblox.com tab once it is listed, unless already on one. Its page socket
+        sees that tab's (InPrivate) cookies; the browser socket may not list that context at all."""
+        if not self.use_browser_ws and _is_roblox_page(self.page_url):
+            return
+        try:
+            targets = BrowserLoginHelper._http_get_json(f"http://127.0.0.1:{self.port}/json/list", timeout=1.0)
+            pick = next((t for t in BrowserLoginHelper._page_ws_urls(targets, self.port) if _is_roblox_page(t[1])), None)
+            if pick is None:
+                return
+            new_ws = _MiniCDPWebSocket(pick[0], timeout=5.0)
+        except Exception as exc:  # DevTools busy or the tab just closed: try again on the next poll
+            logger.debug("Login: could not move to the Roblox tab yet: %s", exc)
+            return
+        if self.ws is not None:
+            self.ws.close()
+        self.ws, self.use_browser_ws, self.page_url = new_ws, False, pick[1]
+        logger.info("Login: reading cookies from the Roblox sign-in tab")
+
     def _switch_to_page_socket(self) -> bool:
         """Move to a page-level socket of our browser; True if it did (errors count as not moved)."""
         try:
@@ -506,6 +551,11 @@ class _LoginSession:
                         # Cookie might not be fully active yet; retry it after a pause
                         self.last_verify_error = str(e)[:120]
                         self.next_verify_at = time.time() + _VERIFY_RETRY_DELAY
+                        logger.warning(
+                            "Login: signed in, but the account check failed (attempt %d): %s",
+                            attempts + 1,
+                            error_log.mask_secrets(self.last_verify_error),
+                        )
         return None
 
     def _close_browser_window(self) -> None:

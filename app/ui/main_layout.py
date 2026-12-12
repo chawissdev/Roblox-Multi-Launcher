@@ -18,11 +18,15 @@ from app.ui.icons import (
     make_multi_icon,
     make_watcher_icon,
 )
+from app.platform import feature_unavailable
 from app.ui.theme import (
+    ButtonWidget,
     attach_tooltip,
+    hide_unavailable,
     make_btn,
     make_text_readonly_copyable,
 )
+from app.ui.keys import SHORTCUT_LABEL, shortcut_sequence
 from app.ui.views.accounts_view import AccountsView
 from app.ui.views.macros_view import MacrosView
 from app.ui.views.servers_view import ServersView
@@ -98,8 +102,8 @@ class MainLayoutMixin:
         self.refresh_btn.pack(side="left", padx=(0, 6))
         attach_tooltip(self.refresh_btn, "Refresh running clients & Live Presence (F5)")
         self.bind("<F5>", lambda _e: self._refresh_statuses())
-        # Ctrl+1..5 switch tabs (keycode-based so it also works with a Thai keyboard layout)
-        self.bind("<Control-KeyPress>", self._on_tab_shortcut, add="+")
+        # Ctrl+1..5 (Cmd on macOS) switch tabs (keycode-based so it also works with a Thai keyboard layout)
+        self.bind(shortcut_sequence(), self._on_tab_shortcut, add="+")
         self._build_nav_tabs()
         self._build_right_bar()
 
@@ -118,7 +122,7 @@ class MainLayoutMixin:
         self._nav_buttons = {}
         for key in TAB_ORDER:
             label = TAB_LABELS[key]
-            btn = tk.Button(
+            btn = ButtonWidget(
                 self.nav_box,
                 text=label,
                 command=lambda k=key: self._switch_tab(k),
@@ -135,7 +139,7 @@ class MainLayoutMixin:
             )
             btn.pack(side="left", padx=1)
             self._nav_buttons[key] = btn
-            attach_tooltip(btn, f"{TAB_TOOLTIPS[key]} (Ctrl+{TAB_ORDER.index(key) + 1})")
+            attach_tooltip(btn, f"{TAB_TOOLTIPS[key]} ({SHORTCUT_LABEL}+{TAB_ORDER.index(key) + 1})")
 
     def _build_right_bar(self):
         """Mini-mode and monitor toggles, the status pills and their tooltips."""
@@ -157,7 +161,7 @@ class MainLayoutMixin:
             "expand": make_expand_icon(self, THEME["fg"]),
         }
 
-        self.mini_btn = tk.Button(
+        self.mini_btn = ButtonWidget(
             self.right_bar,
             image=self._icons["mini"],
             command=self._toggle_mini_mode,
@@ -224,6 +228,7 @@ class MainLayoutMixin:
             pady=1,
             font_size=7,
         )
+        hide_unavailable(self.pill_fps, feature_unavailable(self.win_utils, "fflags"))  # macOS: no FPS cap
 
     def _attach_header_tooltips(self):
         attach_tooltip(
