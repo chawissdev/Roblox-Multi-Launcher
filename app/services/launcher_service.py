@@ -3,6 +3,7 @@
 import time
 
 from app.core.fflags import ClientSettingsPatcher
+from app.core.relaunch_guard import PAUSE_STATUS, PAUSE_UPDATING, UpdateDetector
 from app.core.roblox_api import RobloxAPI
 from app.platform import feature_unavailable
 
@@ -143,6 +144,9 @@ def launch_single_account(
         job_id, shuffle_note = _pick_shuffle_server(app, acc, target, job_id, cfg, used_shuffle_jobs, log_prefix)
 
     # 3) Launch and find the new client process
+    # Roblox lets one RobloxPlayerInstaller run at a time: a client started while another one is
+    # updating opens a second installer, which fails with "another RobloxPlayerInstaller is running".
+    _wait_for_roblox_installer(app, acc, uname, log_prefix)
     if cfg.get("multi_roblox"):
         # Each running client holds its own single-instance gate (v0.751+: `<exe>.mtx`/`.shm`),
         # which the held mutexes can't pre-empt, so clear them right before every launch.
@@ -161,7 +165,7 @@ def launch_single_account(
     acc["_was_launched"] = True
     acc["_presence_miss_count"] = 0
 
-    new_pids, elapsed = _wait_for_new_pids(app, tracker_id, before_pids, other_owned_pids)
+    new_pids, elapsed = _wait_for_new_pids(app, tracker_id, before_pids, other_owned_pids, label=f"{log_prefix}{uname}: ")
     acc["_pids"] = sorted(new_pids)
     acc["_status"] = "Launched ✓"
     pid_info = f", PID={','.join(map(str, sorted(new_pids)))}" if new_pids else ""
@@ -245,13 +249,108 @@ def _pick_shuffle_server(
     return job_id, note
 
 
-def _wait_for_new_pids(app, tracker_id: str, before_pids: set, other_owned_pids: set) -> tuple[set, float]:
-    """Wait up to 5 s for the client this launch started: `(pids, seconds waited)`."""
+INSTALLER_EXES = UpdateDetector.INSTALLER_NAMES | UpdateDetector.LAUNCHER_NAMES
+INSTALLER_WAIT_SECS = 300.0  # longest wait for a Roblox update before launching anyway
+CLIENT_AFTER_UPDATE_SECS = 20.0  # an installer starts the client again once it has updated
+
+
+def roblox_installer_running(app) -> bool:
+    """True while a Roblox installer/bootstrapper runs (Windows; always False elsewhere).
+
+    Clears the "stuck installer" mark (see `_wait_for_roblox_installer`) once none is running."""
+    fn = getattr(app.win_utils, "roblox_updater_processes", None)
+    try:
+        procs = fn() if callable(fn) else ()
+    except OSError:
+        return False
+    if not isinstance(procs, (set, frozenset, list, tuple)):
+        return False
+    running = any(str(p).lower() in INSTALLER_EXES for p in procs)
+    if not running:
+        _set_installer_stuck(app, False)
+    return running
+
+
+def _installer_stuck(app) -> bool:
+    return getattr(app, "_roblox_installer_stuck", False) is True
+
+
+def _set_installer_stuck(app, value: bool) -> None:
+    try:
+        app._roblox_installer_stuck = value
+    except AttributeError:
+        pass
+
+
+def _wait_for_roblox_installer(app, acc: dict, uname: str, log_prefix: str, timeout: float = INSTALLER_WAIT_SECS) -> float:
+    """Wait (up to `timeout`) while Roblox installs an update; returns the seconds waited.
+
+    An installer that is still open after `timeout` is usually showing an error dialog that waits
+    for OK. It is waited out once: later launches don't wait for it again until it has closed."""
+    if not roblox_installer_running(app) or _installer_stuck(app):
+        return 0.0
+    t_start = time.time()
+    prev_status = acc.get("_status")
+    acc["_status"] = PAUSE_STATUS[PAUSE_UPDATING]
+    app._append_log(f"{log_prefix}Roblox is installing an update; {uname} launches when it has finished.")
+    _refresh_table_soon(app)
+    while time.time() - t_start < timeout and not app.stop_flag:
+        time.sleep(1.0)
+        if not roblox_installer_running(app):
+            time.sleep(2.0)  # let the installer's own client start first
+            break
+    else:
+        if not app.stop_flag:
+            _set_installer_stuck(app, True)
+            app._append_log(
+                f"{log_prefix}Roblox's installer is still open after {int(timeout)}s (an error dialog waiting "
+                f"for OK?). Launching {uname} anyway; close the installer if Roblox doesn't start."
+            )
+    if acc.get("_status") == PAUSE_STATUS[PAUSE_UPDATING]:
+        acc["_status"] = prev_status
+    return time.time() - t_start
+
+
+def _refresh_table_soon(app) -> None:
+    refresh = getattr(app, "_refresh_table", None)
+    if callable(refresh):
+        try:
+            app.after(0, refresh)
+        except RuntimeError:  # Tk already gone
+            pass
+
+
+def _wait_for_new_pids(
+    app, tracker_id: str, before_pids: set, other_owned_pids: set, label: str = ""
+) -> tuple[set, float]:
+    """Wait for the client this launch started: `(pids, seconds waited)`.
+
+    Normally 5 s. When the launch made Roblox update itself (its installer shows up), wait for the
+    installer to finish and the client it starts afterwards, so the next account doesn't start a
+    second installer.
+    """
     t_start = time.time()
     new_pids = set()
     unowned_before = before_pids - other_owned_pids
     tick = 0
-    while time.time() - t_start < 5.0 and not app.stop_flag:
+    update_deadline = 0.0  # set once an installer is seen: wait for it, then for its client
+
+    def keep_waiting() -> bool:
+        nonlocal update_deadline
+        elapsed = time.time() - t_start
+        if elapsed < 5.0:
+            return True
+        if roblox_installer_running(app) and not _installer_stuck(app):
+            if not update_deadline:
+                app._append_log(f"{label}Roblox is updating; waiting for it to finish before going on.")
+            update_deadline = time.time() + CLIENT_AFTER_UPDATE_SECS
+            if elapsed < INSTALLER_WAIT_SECS:
+                return True
+            _set_installer_stuck(app, True)  # don't hold up every later launch for it too
+            return False
+        return bool(update_deadline) and time.time() < update_deadline
+
+    while keep_waiting() and not app.stop_flag:
         time.sleep(0.25)
         tick += 1
         diff = (set(app.win_utils._enum_roblox_pids()) - before_pids) - other_owned_pids
