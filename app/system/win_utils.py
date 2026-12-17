@@ -370,10 +370,23 @@ class WindowsUtils:
         return list(self._enum_roblox_process_map().keys())
 
     def close_roblox_singleton_handles(self) -> int:
-        """Close ROBLOX_singletonEvent / ROBLOX_singletonMutex handles inside running Roblox processes."""
+        """Close every single-instance handle inside running Roblox processes.
+
+        Besides the classic `ROBLOX_singletonEvent` / `ROBLOX_singletonMutex`, clients from
+        v0.751 (Dec 2026) also hold a mutex + shared-memory pair named after their exe path,
+        e.g. `C:_Users_..._version-xxxx_RobloxPlayerBeta.exe.mtx` / `.exe.shm`. A new client
+        that finds the `.mtx` hands its launch off through the `.shm` and exits. Both must
+        be closed together: with only the `.mtx` gone, the new client still finds the `.shm`
+        and both clients exit. Every client creates its own pair, so call this before each launch.
+        """
         if not self.is_windows:
             return 0
-        target_suffixes = ("\\roblox_singletonevent", "\\roblox_singletonmutex")
+        target_suffixes = (
+            "\\roblox_singletonevent",
+            "\\roblox_singletonmutex",
+            "robloxplayerbeta.exe.mtx",
+            "robloxplayerbeta.exe.shm",
+        )
         cur_proc = self.kernel32.GetCurrentProcess()
         closed_total = 0
 
@@ -420,7 +433,7 @@ class WindowsUtils:
                     try:
                         # Check object type FIRST so we never block on pipes/files
                         obj_type = self._query_object_unicode(dup, self.ObjectTypeInformation)
-                        if obj_type in ("Event", "Mutant"):
+                        if obj_type in ("Event", "Mutant", "Section"):
                             obj_name = self._query_object_unicode(dup, self.ObjectNameInformation)
                             if obj_name and obj_name.lower().endswith(target_suffixes):
                                 if self.kernel32.DuplicateHandle(

@@ -143,6 +143,10 @@ def launch_single_account(
         job_id, shuffle_note = _pick_shuffle_server(app, acc, target, job_id, cfg, used_shuffle_jobs, log_prefix)
 
     # 3) Launch and find the new client process
+    if cfg.get("multi_roblox"):
+        # Each running client holds its own single-instance gate (v0.751+: `<exe>.mtx`/`.shm`),
+        # which the held mutexes can't pre-empt, so clear them right before every launch.
+        app.win_utils.close_roblox_singleton_handles()
     before_pids = set(app.win_utils._enum_roblox_pids())
     other_owned_pids = set()
     for other in getattr(app, "accounts", ()):
