@@ -5,8 +5,10 @@
    to Roblox failed; Apple's system roots are loaded instead. Plus the browser launch command on Mac.
 """
 
+import os
 import ssl
 import subprocess
+import sys
 import threading
 import tkinter as tk
 import types
@@ -172,6 +174,38 @@ class MacCertificateTests(unittest.TestCase):
         self.assertTrue(any(isinstance(h, roblox_api._RobloxOnlyRedirectHandler) for h in opener.handlers))
         with mock.patch.object(certs, "https_context", side_effect=AssertionError("not on Windows")):
             roblox_api._build_opener()  # win32: never asks for the Mac context
+
+    def test_windows_builds_the_opener_at_import_as_before(self):
+        self.assertIsNotNone(roblox_api._OPENER)
+        self.assertIs(roblox_api._opener(), roblox_api._OPENER)
+
+    def test_mac_builds_the_opener_once_on_first_request_not_at_import(self):
+        # Import as darwin in a fresh interpreter: reading the certificates there would delay startup.
+        code = (
+            "import sys, urllib.request\n"  # urllib first: as darwin it would want _scproxy
+            "from app.system.mac import certs\n"
+            "sys.platform = 'darwin'\n"
+            "def at_import(): raise AssertionError('certificates read at import')\n"
+            "certs.https_context = at_import\n"
+            "from app.core import roblox_api\n"
+            "assert roblox_api._OPENER is None\n"
+            "print('lazy')\n"
+        )
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        proc = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.stdout.strip(), "lazy", proc.stderr)
+
+        built = []
+        with mock.patch.object(roblox_api, "_OPENER", None), \
+                mock.patch.object(roblox_api, "_build_opener", side_effect=lambda: built.append(1) or object()):
+            threads = [threading.Thread(target=roblox_api._opener) for _ in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            first = roblox_api._opener()
+            self.assertIs(roblox_api._opener(), first)
+        self.assertEqual(built, [1])  # once, even with requests racing
 
 
 class MacBrowserLaunchTests(unittest.TestCase):

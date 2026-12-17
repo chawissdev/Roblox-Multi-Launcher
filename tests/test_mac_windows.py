@@ -7,6 +7,7 @@ import contextlib
 import os
 import signal
 import tempfile
+import time
 import types
 import unittest
 from unittest import mock
@@ -371,6 +372,36 @@ class MacWindowTests(unittest.TestCase):
         with self.utils._maint_lock:
             self.assertEqual(self.utils.anti_afk_roblox(), -1)
 
+    def test_launcher_window_is_refocused_without_accessibility(self):
+        # A macro ending restores the window that was in front: usually the launcher. AX calls on our own
+        # Tk windows from that worker thread closed the app on a real Mac, so only the process is activated.
+        me = os.getpid()
+        self.q.windows.append(_win(70, me, title="Roblox Multi-Launcher"))
+        self.q.ax.append(_FakeAX(me, 70))
+        activated = []
+        self.q.activate_process = lambda pid: activated.append(pid) or True
+        self.q.calls.clear()
+        self.utils.focus_window(70)
+        self.assertEqual(activated, [me])
+        self.assertEqual(self.q.calls, [])  # no AXFrontmost / AXMain / AXRaise on ourselves
+        self.assertFalse(self.utils.set_window_minimized(70, True))
+        self.assertEqual(self.q.calls, [])
+        del self.q.activate_process  # a quartz without it: do nothing rather than AX on ourselves
+        self.utils.focus_window(70)
+        self.assertEqual(self.q.calls, [])
+        self.assertTrue(self.utils.focus_window(11))  # Roblox windows still go through Accessibility
+        self.assertIn(("raise", 11), self.q.calls)
+
+    def test_anti_afk_hands_focus_back_to_the_launcher_without_accessibility(self):
+        me = os.getpid()
+        self.q.front = (70, me)  # "Run now" clicked in the launcher
+        self.q.windows.append(_win(70, me, title="Roblox Multi-Launcher"))
+        activated = []
+        self.q.activate_process = lambda pid: activated.append(pid) or True
+        self.assertEqual(self.utils.anti_afk_roblox(mode="fast"), 2)
+        self.assertEqual(activated, [me])
+        self.assertNotIn(("frontmost", me), self.q.calls)
+
     def test_focus_window_raises_the_matching_ax_window(self):
         self.assertTrue(self.utils.focus_window(11))
         self.assertIn(("frontmost", 501), self.q.calls)
@@ -412,6 +443,24 @@ class MacWindowTests(unittest.TestCase):
         self.q.is_frontmost = lambda pid: pid == 501
         self.assertTrue(self.utils._is_window_frontmost(501, 11))
         self.assertFalse(self.utils._is_window_frontmost(502, 12))
+
+    def test_full_screen_window_counts_as_focused_for_macros_and_the_recorder(self):
+        self.q.front = (900, 77)  # the window server's front layer-0 window is another app's
+        self.assertFalse(self.utils._is_hwnd_focused(11))  # a quartz without is_frontmost: never guess
+        self.q.is_frontmost = lambda pid: pid == 501
+        self.assertTrue(self.utils._is_hwnd_focused(11))
+        self.assertFalse(self.utils._is_hwnd_focused(12))  # off screen: not the window keys go to
+        self.assertFalse(self.utils._is_hwnd_focused(404))
+        self.q.front = (16, 501)  # another window of the same app is in front: never counts
+        self.assertFalse(self.utils._is_hwnd_focused(11))
+        self.assertTrue(self.utils._is_hwnd_focused(16))
+
+        def broken(_pid):
+            raise OSError("AX gone")
+
+        self.q.front = (900, 77)
+        self.q.is_frontmost = broken
+        self.assertFalse(self.utils._is_hwnd_focused(11))
 
     def test_anti_afk_reaches_a_roblox_pid_with_no_listed_window(self):
         # Hidden app / other Space: neither CGWindowList nor AXWindows lists it until it is activated.
@@ -491,6 +540,25 @@ class QuartzLoaderTests(unittest.TestCase):
                 self.assertLogs(self.quartz.logger, "ERROR"):
             with self.assertRaises(OSError):
                 self.quartz._load_framework("X", "/fallback/A")
+
+    def test_event_tap_reports_a_load_failure_at_once(self):
+        # Off macOS `_libs()` raises, like a missing framework on a Mac: start() must not wait out its timeout.
+        tap = self.quartz.EventTap(1 << self.quartz.KEY_DOWN, lambda _d: False, name="TestTap")
+        started = time.monotonic()
+        with self.assertLogs(self.quartz.logger, "ERROR"):
+            self.assertFalse(tap.start(timeout=5.0))
+        self.assertLess(time.monotonic() - started, 2.0)
+        self.assertIn("only available on macOS", tap.error)
+        tap.stop()
+
+    def test_tap_problem_prefers_the_real_error(self):
+        self.assertEqual(self.quartz.tap_problem("Recording", "", "grant it"), "grant it")
+        self.assertEqual(
+            self.quartz.tap_problem("Recording", "boom", "grant it"),
+            "Recording could not start: macOS Quartz could not load: boom",
+        )
+        self.assertTrue(self.quartz.load_error())  # this test machine is not a Mac
+        self.assertFalse(self.quartz.available())
 
     def test_frameworks_never_load_off_macos(self):
         with mock.patch.object(self.quartz, "_loaded", None), \

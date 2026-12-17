@@ -179,6 +179,16 @@ class LauncherScriptTests(unittest.TestCase):
         self.assertIn(b"roblox_multi_launcher.pyw", data)
         self.assertIn(b"(3, 10)", data)
 
+    def test_command_launcher_runs_the_python_stub_only_with_developer_tools(self):
+        # /usr/bin/python3 without Command Line Tools pops up an install dialog: it must come after the check.
+        with open(os.path.join(ROOT, "Roblox Multi-Launcher.command"), "rb") as f:
+            data = f.read()
+        check = data.index(b"/usr/bin/xcode-select -p")
+        self.assertEqual(data.count(b"/usr/bin/python3"), 2)  # the comment and the guarded entry
+        self.assertLess(data.index(b"/usr/bin/python3"), check)  # the first is the comment above the check
+        self.assertGreater(data.rindex(b"/usr/bin/python3"), check)
+        self.assertIn(b"pythons+=(/usr/bin/python3)", data)
+
 
 if __name__ == "__main__":
     unittest.main()

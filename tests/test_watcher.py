@@ -70,6 +70,9 @@ class _FakeWatcherApp(WatcherMixin):
     def _get_any_cookie(self):
         return "FAKE"
 
+    def _watcher_connectivity(self):
+        return getattr(self, "connectivity", "online")
+
     def _append_log(self, msg):
         self.logs.append(msg)
 

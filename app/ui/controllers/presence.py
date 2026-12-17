@@ -4,12 +4,14 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from app.core.roblox_api import RobloxAPI
+from app.core.relaunch_guard import SIGNED_OUT_STATUS
+from app.core.roblox_api import AuthExpiredError, RobloxAPI, is_network_error
 from app.services.launcher_service import apply_presence_to_account
 from app.system.win_utils import scan_session
 from app.ui.theme import set_busy
 from app.ui.visibility import is_hidden
 
+SIGNIN_CHECK_GAP_SECS = 0.4  # between accounts, to stay far below Roblox's rate limits
 
 
 @dataclass
@@ -142,7 +144,7 @@ class PresenceMixin:
                     scan.running_count += 1
                 else:
                     upd["_pids"] = []
-                    if not str(snap_status or "").startswith("Error"):
+                    if not str(snap_status or "").startswith(("Error", "Signed out")):
                         upd["_status"] = "Idle"
                     scan.idle_count += 1
                 scan.pending_updates.append((acc, upd, snap_status, snap_pids, snap_launch_ts))
@@ -203,3 +205,54 @@ class PresenceMixin:
             if scan.presence_err:
                 msg += f" (Presence API: {scan.presence_err[:60]})"
             self._set_status(msg, log=True)
+
+    # -----------------------------
+    # Startup sign-in check
+    # -----------------------------
+    def _check_signed_out_accounts(self):
+        """Ask Roblox once whether each saved cookie still signs in, and mark the ones that don't.
+
+        Runs off the Tk thread. A network failure ends the check quietly (nothing is marked);
+        only a clear HTTP 401 marks an account "Signed out".
+        """
+        self._signin_check_id = None
+        jobs = [(acc, acc.get("cookie") or "") for acc in list(self.accounts) if (acc.get("cookie") or "").strip()]
+        if not jobs:
+            return
+        threading.Thread(target=lambda: self._signin_check_worker(jobs), daemon=True, name="SignInCheck").start()
+
+    def _signin_check_worker(self, jobs: list) -> None:
+        expired = []
+        for pos, (acc, cookie) in enumerate(jobs):
+            if pos:
+                time.sleep(SIGNIN_CHECK_GAP_SECS)
+            try:
+                RobloxAPI.get_authenticated_user(cookie)
+            except AuthExpiredError:
+                expired.append(acc)
+            except Exception as e:
+                if is_network_error(e):
+                    self._append_log(f"Sign-in check skipped: could not reach Roblox ({e}).")
+                    return
+                # Rate limit, 5xx, odd answer: proves nothing about this cookie, so keep going.
+                self._append_log(f"Sign-in check for {acc.get('username', 'Unknown')} inconclusive: {str(e)[:80]}")
+        self.after(0, lambda: self._apply_signin_check(expired, len(jobs)))
+
+    def _apply_signin_check(self, expired: list, checked: int) -> None:
+        """Tk thread: mark signed-out accounts (unless they run a client right now) and report once."""
+        live = {id(a) for a in self.accounts}
+        names = []
+        for acc in expired:
+            if id(acc) not in live or acc.get("_pids"):
+                continue
+            acc["_status"] = SIGNED_OUT_STATUS
+            names.append(acc.get("username", "Unknown"))
+        if names:
+            self._refresh_table()
+            msg = f"{len(names)} of {checked} account(s) are signed out: {', '.join(names)}. Re-add them with a fresh login."
+            self._set_status(msg, log=True)
+            notify = getattr(self, "_notify_event", None)
+            if callable(notify):
+                notify("signed_out", f"🔒 Signed out at startup: {', '.join(f'**{n}**' for n in names)}.")
+        else:
+            self._append_log(f"Sign-in check: all {checked} account(s) are still signed in.")

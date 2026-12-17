@@ -3620,7 +3620,369 @@
 "takefocus": "0"
 }
 },
-".!frame4.!settingsview.!canvas.!frame.!frame4.!frame.!checkbutton~19": {
+".!frame4.!settingsview.!canvas.!frame.!frame4.!frame.!label": {
+"opts": {
+"takefocus": "0"
+}
+},
+".!frame4.!settingsview.!canvas.!frame.!frame4.!frame.!entry": {
+"bind": {
+"<Button-3>": "if {\"[show_menu %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Button>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Control-Key>": "if {\"[on_ctrl_key %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Destroy>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Enter>": "if {\"[on_enter %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<FocusOut>": "if {\"[<lambda> %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Key-Return>": "if {\"[<lambda> %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Leave>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n"
+},
+"opts": {
+"validate": "none",
+"textvariable": "<v56>",
+"exportselection": "1"
+}
+},
+".!frame4.!settingsview.!canvas.!frame.!frame4.!frame.!entry.!menu": {
+"bindtags": [
+"<self>",
+"Menu",
+"all"
+],
+"opts": {
+"takefocus": "0",
+"selectcolor": "SystemMenuText",
+"tearoff": "0"
+},
+"menu": [
+{
+"type": "command",
+"label": "Copy",
+"command": "copy_text",
+"state": "normal",
+"underline": "-1"
+},
+{
+"type": "command",
+"label": "Cut",
+"command": "<lambda>",
+"state": "normal",
+"underline": "-1"
+},
+{
+"type": "command",
+"label": "Paste",
+"command": "<lambda>",
+"state": "normal",
+"underline": "-1"
+},
+{
+"type": "separator"
+},
+{
+"type": "command",
+"label": "Select All",
+"command": "select_all",
+"state": "normal",
+"underline": "-1"
+}
+]
+},
+".!frame4.!settingsview.!canvas.!frame.!frame4.!frame2": {
+"opts": {
+"takefocus": "0"
+}
+},
+".!frame4.!settingsview.!canvas.!frame.!frame4.!frame2.!checkbutton~19": {
+"opts": {
+"command": "_on_discord_setting_changed",
+"variable": "<v57>",
+"onvalue": "1",
+"offvalue": "0",
+"selectcolor": "#1f232e",
+"indicatoron": "1"
+}
+},
+".!frame4.!settingsview.!canvas.!frame.!frame4.!frame2.!checkbutton~20": {
+"bind": {
+"<Button>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Destroy>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Enter>": "if {\"[on_enter %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Leave>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n"
+},
+"opts": {
+"command": "_on_discord_setting_changed",
+"variable": "<v58>",
+"onvalue": "1",
+"offvalue": "0",
+"selectcolor": "#1f232e",
+"indicatoron": "1"
+}
+},
+".!frame4.!settingsview.!canvas.!frame.!frame4.!frame2.!button": {
+"bind": {
+"<Button>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Destroy>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Enter>": "if {\"[on_enter %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n\nif {\"[on_enter %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Leave>": "if {\"[on_leave %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n\nif {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n"
+},
+"opts": {
+"command": "_discord_test_webhook"
+}
+},
+".!frame4.!settingsview.!canvas.!frame.!frame4.!checkbutton~21": {
+"bind": {
+"<Button>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Destroy>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Enter>": "if {\"[on_enter %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Leave>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n"
+},
+"opts": {
+"command": "_on_discord_setting_changed",
+"variable": "<v59>",
+"onvalue": "1",
+"offvalue": "0",
+"selectcolor": "#1f232e",
+"indicatoron": "1"
+}
+},
+".!frame4.!settingsview.!canvas.!frame.!frame4.!frame3": {
+"opts": {
+"takefocus": "0"
+}
+},
+".!frame4.!settingsview.!canvas.!frame.!frame4.!frame3.!label": {
+"opts": {
+"takefocus": "0"
+}
+},
+".!frame4.!settingsview.!canvas.!frame.!frame4.!frame3.!entry": {
+"bind": {
+"<Button-3>": "if {\"[show_menu %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Button>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Control-Key>": "if {\"[on_ctrl_key %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Destroy>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Enter>": "if {\"[on_enter %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<FocusOut>": "if {\"[<lambda> %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Key-Return>": "if {\"[<lambda> %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Leave>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n"
+},
+"opts": {
+"validate": "none",
+"textvariable": "<v60>",
+"exportselection": "1"
+}
+},
+".!frame4.!settingsview.!canvas.!frame.!frame4.!frame3.!entry.!menu": {
+"bindtags": [
+"<self>",
+"Menu",
+"all"
+],
+"opts": {
+"takefocus": "0",
+"selectcolor": "SystemMenuText",
+"tearoff": "0"
+},
+"menu": [
+{
+"type": "command",
+"label": "Copy",
+"command": "copy_text",
+"state": "normal",
+"underline": "-1"
+},
+{
+"type": "command",
+"label": "Cut",
+"command": "<lambda>",
+"state": "normal",
+"underline": "-1"
+},
+{
+"type": "command",
+"label": "Paste",
+"command": "<lambda>",
+"state": "normal",
+"underline": "-1"
+},
+{
+"type": "separator"
+},
+{
+"type": "command",
+"label": "Select All",
+"command": "select_all",
+"state": "normal",
+"underline": "-1"
+}
+]
+},
+".!frame4.!settingsview.!canvas.!frame.!frame4.!frame4": {
+"opts": {
+"takefocus": "0"
+}
+},
+".!frame4.!settingsview.!canvas.!frame.!frame4.!frame4.!label": {
+"opts": {
+"takefocus": "0"
+}
+},
+".!frame4.!settingsview.!canvas.!frame.!frame4.!frame4.!entry": {
+"bind": {
+"<Button-3>": "if {\"[show_menu %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Button>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Control-Key>": "if {\"[on_ctrl_key %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Destroy>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Enter>": "if {\"[on_enter %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<FocusOut>": "if {\"[<lambda> %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Key-Return>": "if {\"[<lambda> %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Leave>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n"
+},
+"opts": {
+"validate": "none",
+"textvariable": "<v61>",
+"exportselection": "1"
+}
+},
+".!frame4.!settingsview.!canvas.!frame.!frame4.!frame4.!entry.!menu": {
+"bindtags": [
+"<self>",
+"Menu",
+"all"
+],
+"opts": {
+"takefocus": "0",
+"selectcolor": "SystemMenuText",
+"tearoff": "0"
+},
+"menu": [
+{
+"type": "command",
+"label": "Copy",
+"command": "copy_text",
+"state": "normal",
+"underline": "-1"
+},
+{
+"type": "command",
+"label": "Cut",
+"command": "<lambda>",
+"state": "normal",
+"underline": "-1"
+},
+{
+"type": "command",
+"label": "Paste",
+"command": "<lambda>",
+"state": "normal",
+"underline": "-1"
+},
+{
+"type": "separator"
+},
+{
+"type": "command",
+"label": "Select All",
+"command": "select_all",
+"state": "normal",
+"underline": "-1"
+}
+]
+},
+".!frame4.!settingsview.!canvas.!frame.!frame4.!frame5": {
+"opts": {
+"takefocus": "0"
+}
+},
+".!frame4.!settingsview.!canvas.!frame.!frame4.!frame5.!label": {
+"opts": {
+"takefocus": "0"
+}
+},
+".!frame4.!settingsview.!canvas.!frame.!frame4.!frame5.!entry": {
+"bind": {
+"<Button-3>": "if {\"[show_menu %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Button>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Control-Key>": "if {\"[on_ctrl_key %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Destroy>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Enter>": "if {\"[on_enter %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<FocusOut>": "if {\"[<lambda> %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Key-Return>": "if {\"[<lambda> %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
+"<Leave>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n"
+},
+"opts": {
+"validate": "none",
+"textvariable": "<v62>",
+"exportselection": "1"
+}
+},
+".!frame4.!settingsview.!canvas.!frame.!frame4.!frame5.!entry.!menu": {
+"bindtags": [
+"<self>",
+"Menu",
+"all"
+],
+"opts": {
+"takefocus": "0",
+"selectcolor": "SystemMenuText",
+"tearoff": "0"
+},
+"menu": [
+{
+"type": "command",
+"label": "Copy",
+"command": "copy_text",
+"state": "normal",
+"underline": "-1"
+},
+{
+"type": "command",
+"label": "Cut",
+"command": "<lambda>",
+"state": "normal",
+"underline": "-1"
+},
+{
+"type": "command",
+"label": "Paste",
+"command": "<lambda>",
+"state": "normal",
+"underline": "-1"
+},
+{
+"type": "separator"
+},
+{
+"type": "command",
+"label": "Select All",
+"command": "select_all",
+"state": "normal",
+"underline": "-1"
+}
+]
+},
+".!frame4.!settingsview.!canvas.!frame.!frame4.!label2": {
+"opts": {
+"textvariable": "<v63>",
+"takefocus": "0"
+}
+},
+".!frame4.!settingsview.!canvas.!frame.!frame5": {
+"opts": {
+"takefocus": "0"
+}
+},
+".!frame4.!settingsview.!canvas.!frame.!frame5.!label": {
+"opts": {
+"takefocus": "0"
+}
+},
+".!frame4.!settingsview.!canvas.!frame.!frame5.!frame": {
+"opts": {
+"takefocus": "0"
+}
+},
+".!frame4.!settingsview.!canvas.!frame.!frame5.!frame.!checkbutton~22": {
 "bind": {
 "<Button>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
 "<Destroy>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
@@ -3636,7 +3998,7 @@
 "indicatoron": "1"
 }
 },
-".!frame4.!settingsview.!canvas.!frame.!frame4.!frame.!button": {
+".!frame4.!settingsview.!canvas.!frame.!frame5.!frame.!button": {
 "bind": {
 "<Button>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
 "<Destroy>": "if {\"[hide %# %b %f %h %k %s %t %w %x %y %A %E %K %N %W %T %X %Y %D]\" == \"break\"} break\n",
@@ -3647,9 +4009,9 @@
 "command": "_change_password"
 }
 },
-".!frame4.!settingsview.!canvas.!frame.!frame4.!frame.!label": {
+".!frame4.!settingsview.!canvas.!frame.!frame5.!frame.!label": {
 "opts": {
-"textvariable": "<v56>",
+"textvariable": "<v64>",
 "takefocus": "0"
 }
 },
@@ -3689,6 +4051,14 @@
 "content": "W:.!frame4",
 "custom_fflags_var": "V:<v55>",
 "delay_var": "V:<v47>",
+"discord_allowed_var": "V:<v62>",
+"discord_bot_enabled_var": "V:<v59>",
+"discord_bot_token_var": "V:<v60>",
+"discord_channel_var": "V:<v61>",
+"discord_notify_problems_var": "V:<v58>",
+"discord_notify_relaunch_var": "V:<v57>",
+"discord_status_var": "V:<v63>",
+"discord_webhook_var": "V:<v56>",
 "fix_773_var": "V:<v44>",
 "follow_info_var": "V:<v36>",
 "follow_user_var": "V:<v35>",
@@ -3736,7 +4106,7 @@
 "prefer_smallest_var": "V:<v41>",
 "presence_interval_var": "V:<v49>",
 "profile_var": "V:<v42>",
-"protection_var": "V:<v56>",
+"protection_var": "V:<v64>",
 "refresh_btn": "W:.!frame.!button2",
 "relaunch_cooldown_var": "V:<v5>",
 "right_bar": "W:.!frame.!frame2",
@@ -3750,7 +4120,7 @@
 "status_773_var": "V:<v45>",
 "status_bar": "W:.!frame2",
 "status_lbl": "W:.!frame2.!label",
-"status_var": "V:<v57>",
+"status_var": "V:<v65>",
 "watcher_interval_var": "V:<v4>",
 "watcher_mode_var": "V:<v6>",
 "watcher_scope_var": "V:<v7>",
@@ -3857,6 +4227,7 @@
 "app": "W:<top>",
 "canvas": "W:.!frame4.!settingsview.!canvas",
 "delay_entry": "W:.!frame4.!settingsview.!canvas.!frame.!frame2.!frame2.!entry",
+"discord_webhook_entry": "W:.!frame4.!settingsview.!canvas.!frame.!frame4.!frame.!entry",
 "fps_entry": "W:.!frame4.!settingsview.!canvas.!frame.!frame3.!frame2.!entry",
 "fps_preset_btns": {
 "15": "W:.!frame4.!settingsview.!canvas.!frame.!frame3.!frame2.!button",
@@ -4097,10 +4468,42 @@
 "traces": []
 },
 "<v56>": {
-"value": "Protection: Windows account (no password)",
+"value": "",
 "traces": []
 },
 "<v57>": {
+"value": "1",
+"traces": []
+},
+"<v58>": {
+"value": "1",
+"traces": []
+},
+"<v59>": {
+"value": "0",
+"traces": []
+},
+"<v60>": {
+"value": "",
+"traces": []
+},
+"<v61>": {
+"value": "",
+"traces": []
+},
+"<v62>": {
+"value": "",
+"traces": []
+},
+"<v63>": {
+"value": "Bot is off.",
+"traces": []
+},
+"<v64>": {
+"value": "Protection: Windows account (no password)",
+"traces": []
+},
+"<v65>": {
 "value": "Could not register Global Hotkeys (keys may be in use by another app).",
 "traces": [
 "write <lambda>"

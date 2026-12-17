@@ -14,6 +14,9 @@ def main(argv=None):
 
     # Under pythonw there is no console: send unexpected errors to error.log in the data dir.
     error_log.install()
+    if sys.platform == "darwin":
+        # A crash in native code (ctypes / Tk) closes the app with nothing in error.log: keep its stack.
+        error_log.enable_native_crash_log()
 
     # A second copy on the same data dir would overwrite the first one's accounts on save.
     from app.platform import single_instance  # named mutex on Windows, flock on macOS

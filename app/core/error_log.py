@@ -46,6 +46,10 @@ _SECRET_PATTERNS = [
     ),
     # A cookie body pasted without its warning banner: one long run of hex.
     (re.compile(r"\b[0-9A-Fa-f]{100,}\b"), "[cookie hidden]"),
+    # Discord webhook URL: the part after the webhook id is its password.
+    (re.compile(r"(discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d+/)[A-Za-z0-9_\-]+", re.IGNORECASE), r"\1[hidden]"),
+    # Discord bot token (three base64url parts), alone or after "Bot ".
+    (re.compile(r"\b[A-Za-z\d_\-]{23,30}\.[A-Za-z\d_\-]{5,8}\.[A-Za-z\d_\-]{25,}\b"), "[bot token hidden]"),
 ]
 
 
@@ -176,6 +180,39 @@ def install(notify=None) -> None:
     )
     sys.excepthook = _sys_hook
     threading.excepthook = _thread_hook
+
+
+def crash_log_path() -> str:
+    """crash.log next to error.log: Python tracebacks written when the process dies in native code."""
+    return os.path.join(os.path.dirname(current_path()), "crash.log")
+
+
+def enable_native_crash_log(path: str | None = None) -> bool:
+    """Record a crash inside native code (ctypes, Tk) that kills the process before any hook runs.
+
+    faulthandler writes every thread's Python stack to crash.log on SIGSEGV/SIGBUS/SIGABRT/SIGFPE/SIGILL.
+    The file holds stacks only (no variables), so no secret can reach it. Called on macOS only.
+    """
+    import faulthandler
+
+    path = path or crash_log_path()
+    try:
+        if os.path.exists(path) and os.path.getsize(path) > MAX_BYTES:
+            os.remove(path)
+        f = open(path, "a", encoding="utf-8")  # noqa: SIM115 - must stay open for the life of the process
+        f.write(f"--- launcher started {time.strftime('%Y-%m-%d %H:%M:%S')} pid={os.getpid()} ---\n")
+        f.flush()
+        faulthandler.enable(file=f, all_threads=True)
+    except (OSError, RuntimeError, ValueError):
+        return False
+    old = _state.get("crash_file")
+    _state["crash_file"] = f
+    if old is not None and old is not f:
+        try:
+            old.close()
+        except OSError:
+            pass
+    return True
 
 
 def set_notifier(notify) -> None:

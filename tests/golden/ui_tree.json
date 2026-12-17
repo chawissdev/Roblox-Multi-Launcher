@@ -8183,7 +8183,8 @@
 0,
 1,
 2,
-3
+3,
+4
 ],
 "children": [
 {
@@ -9939,6 +9940,767 @@
 "children": []
 }
 ]
+}
+]
+},
+{
+"class": "Frame",
+"cfg": {
+"width": "0",
+"height": "0",
+"bg": "#171a22",
+"relief": "flat",
+"borderwidth": "0",
+"cursor": "",
+"padx": "10",
+"pady": "8",
+"highlightthickness": "1"
+},
+"mgr": "pack",
+"layout": {
+"anchor": "center",
+"expand": "0",
+"fill": "x",
+"ipadx": "0",
+"ipady": "0",
+"padx": "0",
+"pady": "(0, 7)",
+"side": "top"
+},
+"pack_order": [
+0,
+1,
+2,
+3,
+4,
+5,
+6,
+7
+],
+"children": [
+{
+"class": "Label",
+"cfg": {
+"text": "DISCORD",
+"width": "0",
+"height": "0",
+"bg": "#171a22",
+"fg": "#94a3b8",
+"font": "{Segoe UI} 8 bold",
+"relief": "flat",
+"borderwidth": "2",
+"state": "normal",
+"anchor": "center",
+"justify": "center",
+"wraplength": "0",
+"cursor": "",
+"padx": "1",
+"pady": "1",
+"image": "",
+"compound": "none",
+"highlightthickness": "0",
+"activebackground": "SystemButtonFace",
+"activeforeground": "SystemButtonText",
+"textvariable": ""
+},
+"mgr": "pack",
+"layout": {
+"anchor": "w",
+"expand": "0",
+"fill": "none",
+"ipadx": "0",
+"ipady": "0",
+"padx": "0",
+"pady": "(0, 5)",
+"side": "top"
+},
+"children": []
+},
+{
+"class": "Frame",
+"cfg": {
+"width": "0",
+"height": "0",
+"bg": "#171a22",
+"relief": "flat",
+"borderwidth": "0",
+"cursor": "",
+"padx": "0",
+"pady": "0",
+"highlightthickness": "0"
+},
+"mgr": "pack",
+"layout": {
+"anchor": "center",
+"expand": "0",
+"fill": "x",
+"ipadx": "0",
+"ipady": "0",
+"padx": "0",
+"pady": "1",
+"side": "top"
+},
+"pack_order": [
+0,
+1
+],
+"children": [
+{
+"class": "Label",
+"cfg": {
+"text": "Webhook URL:",
+"width": "14",
+"height": "0",
+"bg": "#171a22",
+"fg": "#94a3b8",
+"font": "{Segoe UI} 8",
+"relief": "flat",
+"borderwidth": "2",
+"state": "normal",
+"anchor": "w",
+"justify": "center",
+"wraplength": "0",
+"cursor": "",
+"padx": "1",
+"pady": "1",
+"image": "",
+"compound": "none",
+"highlightthickness": "0",
+"activebackground": "SystemButtonFace",
+"activeforeground": "SystemButtonText",
+"textvariable": ""
+},
+"mgr": "pack",
+"layout": {
+"anchor": "center",
+"expand": "0",
+"fill": "none",
+"ipadx": "0",
+"ipady": "0",
+"padx": "0",
+"pady": "0",
+"side": "left"
+},
+"children": []
+},
+{
+"class": "Entry",
+"cfg": {
+"text": "<var>",
+"width": "28",
+"bg": "#1f232e",
+"fg": "#f1f5f9",
+"font": "{Segoe UI} 9",
+"relief": "flat",
+"borderwidth": "1",
+"state": "normal",
+"justify": "left",
+"cursor": "xterm",
+"show": "•",
+"highlightthickness": "1",
+"textvariable": "<var>"
+},
+"mgr": "pack",
+"layout": {
+"anchor": "center",
+"expand": "1",
+"fill": "x",
+"ipadx": "0",
+"ipady": "1",
+"padx": "(4, 0)",
+"pady": "0",
+"side": "left"
+},
+"children": [
+{
+"class": "Menu",
+"cfg": {
+"bg": "#1f232e",
+"fg": "#f1f5f9",
+"font": "{Segoe UI} 9",
+"relief": "flat",
+"borderwidth": "1",
+"cursor": "arrow",
+"activebackground": "#2563eb",
+"activeforeground": "#ffffff"
+},
+"mgr": "wm",
+"layout": {},
+"children": []
+}
+]
+}
+]
+},
+{
+"class": "Frame",
+"cfg": {
+"width": "0",
+"height": "0",
+"bg": "#171a22",
+"relief": "flat",
+"borderwidth": "0",
+"cursor": "",
+"padx": "0",
+"pady": "0",
+"highlightthickness": "0"
+},
+"mgr": "pack",
+"layout": {
+"anchor": "center",
+"expand": "0",
+"fill": "x",
+"ipadx": "0",
+"ipady": "0",
+"padx": "0",
+"pady": "(2, 4)",
+"side": "top"
+},
+"pack_order": [
+0,
+1,
+2
+],
+"children": [
+{
+"class": "Checkbutton",
+"cfg": {
+"text": "Relaunches",
+"width": "0",
+"height": "0",
+"bg": "#171a22",
+"fg": "#f1f5f9",
+"font": "{Segoe UI} 8",
+"relief": "flat",
+"borderwidth": "2",
+"state": "normal",
+"anchor": "center",
+"justify": "center",
+"wraplength": "0",
+"cursor": "hand2",
+"padx": "1",
+"pady": "1",
+"image": "",
+"compound": "none",
+"highlightthickness": "0",
+"activebackground": "#171a22",
+"activeforeground": "#f1f5f9",
+"textvariable": ""
+},
+"mgr": "pack",
+"layout": {
+"anchor": "center",
+"expand": "0",
+"fill": "none",
+"ipadx": "0",
+"ipady": "0",
+"padx": "(0, 10)",
+"pady": "0",
+"side": "left"
+},
+"children": []
+},
+{
+"class": "Checkbutton",
+"cfg": {
+"text": "Problems",
+"width": "0",
+"height": "0",
+"bg": "#171a22",
+"fg": "#f1f5f9",
+"font": "{Segoe UI} 8",
+"relief": "flat",
+"borderwidth": "2",
+"state": "normal",
+"anchor": "center",
+"justify": "center",
+"wraplength": "0",
+"cursor": "hand2",
+"padx": "1",
+"pady": "1",
+"image": "",
+"compound": "none",
+"highlightthickness": "0",
+"activebackground": "#171a22",
+"activeforeground": "#f1f5f9",
+"textvariable": ""
+},
+"mgr": "pack",
+"layout": {
+"anchor": "center",
+"expand": "0",
+"fill": "none",
+"ipadx": "0",
+"ipady": "0",
+"padx": "0",
+"pady": "0",
+"side": "left"
+},
+"children": []
+},
+{
+"class": "Button",
+"cfg": {
+"text": "Send Test",
+"width": "0",
+"height": "0",
+"bg": "#1f232e",
+"fg": "#ffffff",
+"font": "{Segoe UI} 8",
+"relief": "flat",
+"borderwidth": "0",
+"state": "normal",
+"anchor": "center",
+"justify": "center",
+"wraplength": "0",
+"cursor": "hand2",
+"padx": "7",
+"pady": "1",
+"image": "",
+"compound": "none",
+"highlightthickness": "1",
+"activebackground": "#373b46",
+"activeforeground": "#ffffff",
+"textvariable": ""
+},
+"mgr": "pack",
+"layout": {
+"anchor": "center",
+"expand": "0",
+"fill": "none",
+"ipadx": "0",
+"ipady": "0",
+"padx": "0",
+"pady": "0",
+"side": "right"
+},
+"children": []
+}
+]
+},
+{
+"class": "Checkbutton",
+"cfg": {
+"text": "Remote control bot (!status, !launch, !stop, !relaunch, !watcher)",
+"width": "0",
+"height": "0",
+"bg": "#171a22",
+"fg": "#f1f5f9",
+"font": "{Segoe UI} 8",
+"relief": "flat",
+"borderwidth": "2",
+"state": "normal",
+"anchor": "center",
+"justify": "center",
+"wraplength": "0",
+"cursor": "hand2",
+"padx": "1",
+"pady": "1",
+"image": "",
+"compound": "none",
+"highlightthickness": "0",
+"activebackground": "#171a22",
+"activeforeground": "#f1f5f9",
+"textvariable": ""
+},
+"mgr": "pack",
+"layout": {
+"anchor": "w",
+"expand": "0",
+"fill": "none",
+"ipadx": "0",
+"ipady": "0",
+"padx": "0",
+"pady": "(2, 1)",
+"side": "top"
+},
+"children": []
+},
+{
+"class": "Frame",
+"cfg": {
+"width": "0",
+"height": "0",
+"bg": "#171a22",
+"relief": "flat",
+"borderwidth": "0",
+"cursor": "",
+"padx": "0",
+"pady": "0",
+"highlightthickness": "0"
+},
+"mgr": "pack",
+"layout": {
+"anchor": "center",
+"expand": "0",
+"fill": "x",
+"ipadx": "0",
+"ipady": "0",
+"padx": "0",
+"pady": "1",
+"side": "top"
+},
+"pack_order": [
+0,
+1
+],
+"children": [
+{
+"class": "Label",
+"cfg": {
+"text": "Bot token:",
+"width": "14",
+"height": "0",
+"bg": "#171a22",
+"fg": "#94a3b8",
+"font": "{Segoe UI} 8",
+"relief": "flat",
+"borderwidth": "2",
+"state": "normal",
+"anchor": "w",
+"justify": "center",
+"wraplength": "0",
+"cursor": "",
+"padx": "1",
+"pady": "1",
+"image": "",
+"compound": "none",
+"highlightthickness": "0",
+"activebackground": "SystemButtonFace",
+"activeforeground": "SystemButtonText",
+"textvariable": ""
+},
+"mgr": "pack",
+"layout": {
+"anchor": "center",
+"expand": "0",
+"fill": "none",
+"ipadx": "0",
+"ipady": "0",
+"padx": "0",
+"pady": "0",
+"side": "left"
+},
+"children": []
+},
+{
+"class": "Entry",
+"cfg": {
+"text": "<var>",
+"width": "28",
+"bg": "#1f232e",
+"fg": "#f1f5f9",
+"font": "{Segoe UI} 9",
+"relief": "flat",
+"borderwidth": "1",
+"state": "normal",
+"justify": "left",
+"cursor": "xterm",
+"show": "•",
+"highlightthickness": "1",
+"textvariable": "<var>"
+},
+"mgr": "pack",
+"layout": {
+"anchor": "center",
+"expand": "1",
+"fill": "x",
+"ipadx": "0",
+"ipady": "1",
+"padx": "(4, 0)",
+"pady": "0",
+"side": "left"
+},
+"children": [
+{
+"class": "Menu",
+"cfg": {
+"bg": "#1f232e",
+"fg": "#f1f5f9",
+"font": "{Segoe UI} 9",
+"relief": "flat",
+"borderwidth": "1",
+"cursor": "arrow",
+"activebackground": "#2563eb",
+"activeforeground": "#ffffff"
+},
+"mgr": "wm",
+"layout": {},
+"children": []
+}
+]
+}
+]
+},
+{
+"class": "Frame",
+"cfg": {
+"width": "0",
+"height": "0",
+"bg": "#171a22",
+"relief": "flat",
+"borderwidth": "0",
+"cursor": "",
+"padx": "0",
+"pady": "0",
+"highlightthickness": "0"
+},
+"mgr": "pack",
+"layout": {
+"anchor": "center",
+"expand": "0",
+"fill": "x",
+"ipadx": "0",
+"ipady": "0",
+"padx": "0",
+"pady": "1",
+"side": "top"
+},
+"pack_order": [
+0,
+1
+],
+"children": [
+{
+"class": "Label",
+"cfg": {
+"text": "Channel ID:",
+"width": "14",
+"height": "0",
+"bg": "#171a22",
+"fg": "#94a3b8",
+"font": "{Segoe UI} 8",
+"relief": "flat",
+"borderwidth": "2",
+"state": "normal",
+"anchor": "w",
+"justify": "center",
+"wraplength": "0",
+"cursor": "",
+"padx": "1",
+"pady": "1",
+"image": "",
+"compound": "none",
+"highlightthickness": "0",
+"activebackground": "SystemButtonFace",
+"activeforeground": "SystemButtonText",
+"textvariable": ""
+},
+"mgr": "pack",
+"layout": {
+"anchor": "center",
+"expand": "0",
+"fill": "none",
+"ipadx": "0",
+"ipady": "0",
+"padx": "0",
+"pady": "0",
+"side": "left"
+},
+"children": []
+},
+{
+"class": "Entry",
+"cfg": {
+"text": "<var>",
+"width": "28",
+"bg": "#1f232e",
+"fg": "#f1f5f9",
+"font": "{Segoe UI} 9",
+"relief": "flat",
+"borderwidth": "1",
+"state": "normal",
+"justify": "left",
+"cursor": "xterm",
+"show": "",
+"highlightthickness": "1",
+"textvariable": "<var>"
+},
+"mgr": "pack",
+"layout": {
+"anchor": "center",
+"expand": "1",
+"fill": "x",
+"ipadx": "0",
+"ipady": "1",
+"padx": "(4, 0)",
+"pady": "0",
+"side": "left"
+},
+"children": [
+{
+"class": "Menu",
+"cfg": {
+"bg": "#1f232e",
+"fg": "#f1f5f9",
+"font": "{Segoe UI} 9",
+"relief": "flat",
+"borderwidth": "1",
+"cursor": "arrow",
+"activebackground": "#2563eb",
+"activeforeground": "#ffffff"
+},
+"mgr": "wm",
+"layout": {},
+"children": []
+}
+]
+}
+]
+},
+{
+"class": "Frame",
+"cfg": {
+"width": "0",
+"height": "0",
+"bg": "#171a22",
+"relief": "flat",
+"borderwidth": "0",
+"cursor": "",
+"padx": "0",
+"pady": "0",
+"highlightthickness": "0"
+},
+"mgr": "pack",
+"layout": {
+"anchor": "center",
+"expand": "0",
+"fill": "x",
+"ipadx": "0",
+"ipady": "0",
+"padx": "0",
+"pady": "1",
+"side": "top"
+},
+"pack_order": [
+0,
+1
+],
+"children": [
+{
+"class": "Label",
+"cfg": {
+"text": "Allowed users:",
+"width": "14",
+"height": "0",
+"bg": "#171a22",
+"fg": "#94a3b8",
+"font": "{Segoe UI} 8",
+"relief": "flat",
+"borderwidth": "2",
+"state": "normal",
+"anchor": "w",
+"justify": "center",
+"wraplength": "0",
+"cursor": "",
+"padx": "1",
+"pady": "1",
+"image": "",
+"compound": "none",
+"highlightthickness": "0",
+"activebackground": "SystemButtonFace",
+"activeforeground": "SystemButtonText",
+"textvariable": ""
+},
+"mgr": "pack",
+"layout": {
+"anchor": "center",
+"expand": "0",
+"fill": "none",
+"ipadx": "0",
+"ipady": "0",
+"padx": "0",
+"pady": "0",
+"side": "left"
+},
+"children": []
+},
+{
+"class": "Entry",
+"cfg": {
+"text": "<var>",
+"width": "28",
+"bg": "#1f232e",
+"fg": "#f1f5f9",
+"font": "{Segoe UI} 9",
+"relief": "flat",
+"borderwidth": "1",
+"state": "normal",
+"justify": "left",
+"cursor": "xterm",
+"show": "",
+"highlightthickness": "1",
+"textvariable": "<var>"
+},
+"mgr": "pack",
+"layout": {
+"anchor": "center",
+"expand": "1",
+"fill": "x",
+"ipadx": "0",
+"ipady": "1",
+"padx": "(4, 0)",
+"pady": "0",
+"side": "left"
+},
+"children": [
+{
+"class": "Menu",
+"cfg": {
+"bg": "#1f232e",
+"fg": "#f1f5f9",
+"font": "{Segoe UI} 9",
+"relief": "flat",
+"borderwidth": "1",
+"cursor": "arrow",
+"activebackground": "#2563eb",
+"activeforeground": "#ffffff"
+},
+"mgr": "wm",
+"layout": {},
+"children": []
+}
+]
+}
+]
+},
+{
+"class": "Label",
+"cfg": {
+"text": "Bot is off.",
+"width": "0",
+"height": "0",
+"bg": "#171a22",
+"fg": "#64748b",
+"font": "{Segoe UI} 8",
+"relief": "flat",
+"borderwidth": "2",
+"state": "normal",
+"anchor": "center",
+"justify": "center",
+"wraplength": "0",
+"cursor": "",
+"padx": "1",
+"pady": "1",
+"image": "",
+"compound": "none",
+"highlightthickness": "0",
+"activebackground": "SystemButtonFace",
+"activeforeground": "SystemButtonText",
+"textvariable": "<var>"
+},
+"mgr": "pack",
+"layout": {
+"anchor": "w",
+"expand": "0",
+"fill": "none",
+"ipadx": "0",
+"ipady": "0",
+"padx": "0",
+"pady": "(3, 0)",
+"side": "top"
+},
+"children": []
 }
 ]
 },

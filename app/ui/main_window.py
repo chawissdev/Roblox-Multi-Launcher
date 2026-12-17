@@ -21,6 +21,7 @@ from app.platform import GlobalHotkeyManager, WindowsUtils  # OS backends (same 
 from app.platform import feature_unavailable
 from app.system.win_utils import apply_dark_titlebar
 from app.ui.controllers.accounts import AccountsMixin
+from app.ui.controllers.discord import DiscordMixin
 from app.ui.controllers.fflags import FFlagsMixin
 from app.ui.controllers.launch import LaunchMixin
 from app.ui.controllers.macros import MacrosMixin
@@ -46,6 +47,7 @@ class RobloxLauncherApp(
     ServersMixin,
     FFlagsMixin,
     WindowToolsMixin,
+    DiscordMixin,
     MainLayoutMixin,
     tk.Tk,
 ):
@@ -143,6 +145,7 @@ class RobloxLauncherApp(
         self.follow_info_var = tk.StringVar(value="Enter a username to check presence or follow.")
 
         self._init_macro_vars()
+        self._init_discord_vars()
 
         # Global Hotkey Manager (launcher F4, F6-F10 + Macro hotkeys reloaded dynamically)
         self.hotkey_mgr = GlobalHotkeyManager(
@@ -175,10 +178,17 @@ class RobloxLauncherApp(
         self._update_profile_indicator()
         self._sync_normal_minsize(ensure_geometry=True)
 
-        self._startup_refresh_id = self.after(600, lambda: self._refresh_statuses(silent=True))
-        self._schedule_folder_access_check()
+        self._schedule_startup_checks()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.bind("<Map>", self._on_main_map, add="+")
+
+    def _schedule_startup_checks(self):
+        """Startup work once settings are loaded: Discord, first status refresh, the saved-cookie
+        sign-in check (after the window is up) and the folder-permission check."""
+        self._sync_discord()
+        self._startup_refresh_id = self.after(600, lambda: self._refresh_statuses(silent=True))
+        self._signin_check_id = self.after(5000, self._check_signed_out_accounts)
+        self._schedule_folder_access_check()
 
     # -----------------------------
     # Window Focus & Visibility
@@ -522,6 +532,12 @@ class RobloxLauncherApp(
             except Exception:  # timer already fired, or Tk is gone
                 pass
             self._startup_refresh_id = None
+        if getattr(self, "_signin_check_id", None):
+            try:
+                self.after_cancel(self._signin_check_id)
+            except tk.TclError:  # Tk is already gone
+                pass
+            self._signin_check_id = None
         if self._folder_access_check_id:
             try:
                 self.after_cancel(self._folder_access_check_id)
@@ -529,6 +545,7 @@ class RobloxLauncherApp(
                 pass
             self._folder_access_check_id = None
         step("stop macros", self._shutdown_macros)
+        step("stop Discord bot", self._stop_discord_bot)
         step("cancel periodic timer", self._cancel_periodic_timer)
         step("cancel watcher timer", self._cancel_watcher_timer)
         step("cancel presence timer", self._cancel_presence_timer)

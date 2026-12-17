@@ -119,6 +119,30 @@ class MacForegroundInputTests(unittest.TestCase):
              ("key", KVK_W, False, SHIFT_FLAG), ("key", KVK_SHIFT, False, 0)],
         )
 
+    def test_keys_reach_a_full_screen_window_the_window_server_does_not_list_in_front(self):
+        # Metal full screen: the front layer-0 window is another app's, but Roblox is the active app.
+        self.q.focus_ok = False  # raising would not change what the window server reports
+        self.q.is_frontmost = lambda pid: pid == 501
+        self.assertTrue(self.inp.key_down(11, "W"))
+        self.inp.key_up(11, "W")
+        self.assertEqual(self.keys(), [("key", KVK_W, True, 0), ("key", KVK_W, False, 0)])
+        self.assertFalse(self.inp.key_down(12, "W"))  # its window is off screen (minimized): not focused
+
+    def test_macro_end_gives_focus_back_to_the_launcher_without_accessibility(self):
+        me = os.getpid()
+        self.q.windows.append(_win(70, me, title="Roblox Multi-Launcher"))
+        self.q.ax.append(_FakeAX(me, 70))
+        self.q.front = (70, me)  # the user pressed Run in the launcher
+        activated = []
+        self.q.activate_process = lambda pid: activated.append(pid) or True
+        with self.inp.session(11) as info:
+            self.assertTrue(info["focused"])
+            self.assertTrue(self.inp.key_down(11, "W"))
+            self.inp.key_up(11, "W")
+        self.assertEqual(activated, [me])
+        self.assertNotIn(("raise", 70), self.q.calls)
+        self.assertNotIn(("frontmost", me), self.q.calls)
+
     def test_nothing_is_typed_when_focus_is_refused(self):
         self.q.focus_ok = False
         self.assertFalse(self.inp.key_down(11, "W"))
@@ -188,6 +212,37 @@ class MacHotkeyTests(unittest.TestCase):
         mgr.start()
         self.assertEqual(q.listen_prompts, 1)
 
+    def test_a_framework_that_did_not_load_is_reported_not_the_permission(self):
+        q = _InputQuartz()
+
+        def broken(prompt=False):
+            raise OSError("dlopen CoreGraphics failed")
+
+        q.listen_allowed = broken
+        mgr = mac_hotkeys.MacHotkeyManager(None, {1: (0x73, lambda: None)}, quartz=q)
+        self.assertEqual(mgr.start(), [])
+        self.assertEqual(
+            mgr.permission_problem, "Global hotkeys could not start: macOS Quartz could not load: dlopen CoreGraphics failed"
+        )
+        self.assertEqual(q.taps, [])
+
+    def test_a_tap_that_failed_to_start_reports_its_error(self):
+        q = _InputQuartz(tap_ok=False)
+        orig = q.EventTap
+
+        def failing_tap(*args, **kwargs):
+            tap = orig(*args, **kwargs)
+            tap.error = "argument 5: TypeError"
+            return tap
+
+        q.EventTap = failing_tap
+        mgr = mac_hotkeys.MacHotkeyManager(None, {1: (0x73, lambda: None)}, quartz=q)
+        self.assertEqual(mgr.start(), [])
+        self.assertIn("could not load: argument 5: TypeError", mgr.permission_problem)
+        q.EventTap = orig  # a refused tap without an error still means the permission is missing
+        self.assertEqual(mgr.start(), [])
+        self.assertEqual(mgr.permission_problem, mac_hotkeys.INPUT_MONITORING_MESSAGE)
+
     def test_tap_fires_callbacks_and_reports_errors(self):
         fired, errors = [], []
         q = _InputQuartz()
@@ -240,6 +295,22 @@ class MacRecorderTests(unittest.TestCase):
         rec = mac_rec.MacInputRecorder(win_utils=utils)
         self.assertFalse(rec.start(11))
         self.assertIn("Input Monitoring", rec._start_error)
+
+    def test_recorder_reports_a_framework_that_did_not_load(self):
+        q = _InputQuartz()
+
+        def broken(prompt=False):
+            raise OSError("dlopen CoreGraphics failed")
+
+        q.listen_allowed = broken
+        utils, patcher = _mac_utils(q)
+        self.addCleanup(patcher.stop)
+        rec = mac_rec.MacInputRecorder(win_utils=utils)
+        self.assertFalse(rec.start(11))
+        self.assertEqual(rec._start_error, "Recording could not start: macOS Quartz could not load: dlopen CoreGraphics failed")
+        q.listen_allowed = lambda prompt=False: False  # next attempt: the old error is not kept
+        self.assertFalse(rec.start(11))
+        self.assertEqual(rec._start_error, mac_rec.RECORD_PERMISSION_MESSAGE)
 
     def test_recorder_turns_tap_events_into_macro_steps(self):
         q = _InputQuartz(windows=[_win(11, 501)], ax=[_FakeAX(501, 11)])

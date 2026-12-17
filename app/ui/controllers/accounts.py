@@ -58,6 +58,7 @@ class AccountsMixin:
             "shuffle_server": bool(self.shuffle_server_var.get()),
             "prefer_smallest": bool(self.prefer_smallest_var.get()),
             "folder_acl_ignore": bool(getattr(self, "_folder_acl_ignore", False)),
+            **(self._discord_settings() if hasattr(self, "_discord_settings") else {}),
         }
 
     def _apply_settings(self, s: dict):
@@ -102,6 +103,8 @@ class AccountsMixin:
             self.anti_afk_10m_var.set(bool(s["auto_afk"]))
         self._watcher_enabled = bool(self.auto_relaunch_var.get())
         self._folder_acl_ignore = bool(s.get("folder_acl_ignore", False))
+        if hasattr(self, "_apply_discord_loaded_settings"):
+            self._apply_discord_loaded_settings(s)
 
     def _on_setting_changed(self):
         self._update_header_pills()

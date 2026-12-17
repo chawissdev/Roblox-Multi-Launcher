@@ -83,6 +83,11 @@ class LaunchMixin:
         if not sel:
             messagebox.showwarning("No Selection", "Select one or more accounts to close.", parent=self)
             return
+        self._close_accounts(sel)
+
+    def _close_accounts(self, sel, on_done=None):
+        """Close the Roblox clients of the accounts at rows `sel` (worker thread); `on_done()` runs
+        on the Tk thread afterwards (used by the Discord bot's !relaunch)."""
         if getattr(self, "_close_busy", False):
             return  # a Close Selected is already running
         # Snapshot on the Tk thread; the worker only reads this, never Tk or self.accounts.
@@ -143,13 +148,13 @@ class LaunchMixin:
                     self.win_utils.cleanup_idle_tray_roblox()
             finally:
                 try:
-                    self.after(0, lambda: self._finish_close(results, lookup_errors, total_closed))
+                    self.after(0, lambda: self._finish_close(results, lookup_errors, total_closed, on_done))
                 except RuntimeError:  # app already closed
                     pass
 
         threading.Thread(target=worker, daemon=True, name="CloseSelected").start()
 
-    def _finish_close(self, results, lookup_errors, total_closed):
+    def _finish_close(self, results, lookup_errors, total_closed, on_done=None):
         """Apply Close Selected results on the Tk thread."""
         self._close_busy = False
         live = {id(a) for a in self.accounts}
@@ -178,6 +183,8 @@ class LaunchMixin:
             self._set_status(msg, log=True)
         else:
             self._set_status(f"No running Roblox client found for: {', '.join(not_found_names)}.", log=True)
+        if on_done is not None:
+            on_done()
 
     def _run_launch_thread(self, indices, override_target: str = "", override_job_id: str = "", follow_user_id: str = ""):
         if self.is_launching:

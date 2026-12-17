@@ -283,8 +283,12 @@ class AccountsView(AccountsSelectionMixin, tk.Frame):
         if st.startswith("Error"):
             short_err = st if len(st) <= 17 else (st[:16].rstrip() + "…")
             return THEME["red_fg"], ("Error" if mini else short_err), THEME["red_fg"], False
+        if st.startswith("Signed out"):
+            return THEME["red_fg"], ("Out" if mini else st), THEME["red_fg"], False
         if st in ("Disconnected", "No Map Set"):
             return THEME["amber_fg"], ("Disc" if mini else st), THEME["amber_fg"], False
+        if st.startswith(("Waiting:", "Retry in")):
+            return THEME["amber_fg"], ("Wait" if mini else st), THEME["amber_fg"], False
         if st in ("Launching...", "Relaunching..."):
             return THEME["amber_fg"], ("Wait" if mini else st), THEME["amber_fg"], True
 

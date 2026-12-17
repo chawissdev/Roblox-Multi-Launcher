@@ -250,11 +250,24 @@ def _libs() -> _Libs:
 
 
 def available() -> bool:
+    return not load_error()
+
+
+def load_error() -> str:
+    """"" when the frameworks load; otherwise the reason, for messages (never a permission problem)."""
     try:
         _libs()
-        return True
-    except (OSError, AttributeError, ValueError):
-        return False
+        return ""
+    except (OSError, AttributeError, ValueError) as exc:
+        return str(exc) or type(exc).__name__
+
+
+def tap_problem(what: str, error: str, permission_message: str) -> str:
+    """Status text for an event tap that did not start: the real error when there is one (frameworks
+    missing, a ctypes failure), else the permission advice. Pure function: loads nothing."""
+    if isinstance(error, str) and error:
+        return f"{what} could not start: macOS Quartz could not load: {error}"
+    return permission_message
 
 
 def _cfstr(text: str):
@@ -515,6 +528,22 @@ def set_frontmost(pid: int) -> bool:
         libs.cf.CFRelease(app)
 
 
+def activate_process(pid: int) -> bool:
+    """Bring process `pid` to the front through the Process Manager only, without Accessibility.
+
+    The one safe way to re-activate the launcher itself from a worker thread: Accessibility calls
+    aimed at our own process (AXFrontmost, AXMain, AXRaise on Tk's windows) are answered by AppKit on
+    the Tk main thread behind Tk's back, and can bring the whole app down.
+    """
+    libs = _libs()
+    if libs.get_proc_psn is None or libs.set_front_psn is None:
+        return False
+    psn = ProcessSerialNumber()
+    if libs.get_proc_psn(int(pid), ctypes.byref(psn)) != 0:
+        return False
+    return libs.set_front_psn(ctypes.byref(psn), 0) == 0
+
+
 def post_key(kvk: int, down: bool, flags: int = 0) -> bool:
     """Post one key event to the HID stream (it goes to the frontmost app)."""
     libs = _libs()
@@ -621,12 +650,15 @@ class EventTap:
         self._ready = threading.Event()
         self._ok = False
         self._callback = None  # strong reference: the C side keeps only a raw pointer
+        # Why start() failed when it was not the permission (frameworks missing, a ctypes error); "" otherwise.
+        self.error = ""
 
     def start(self, timeout: float = 2.0) -> bool:
         if self._thread is not None and self._thread.is_alive():
             return self._ok
         self._ready.clear()
         self._ok = False
+        self.error = ""
         self._thread = threading.Thread(target=self._run, daemon=True, name=self.name)
         self._thread.start()
         self._ready.wait(timeout=timeout)
@@ -648,23 +680,28 @@ class EventTap:
         return _TAP_CALLBACK(callback)
 
     def _run(self):
-        libs = _libs()
-        tap_box = [None]
-        self._callback = self._make_callback(libs, tap_box)
-        option = _kCGEventTapOptionListenOnly if self.listen_only else _kCGEventTapOptionDefault
-        tap = libs.cg.CGEventTapCreate(
-            _kCGSessionEventTap, _kCGHeadInsertEventTap, option, self.mask, self._callback, None
-        )
-        if not tap:
-            self._ready.set()  # refused: missing Input Monitoring / Accessibility permission
+        try:
+            libs = _libs()
+            tap_box = [None]
+            self._callback = self._make_callback(libs, tap_box)
+            option = _kCGEventTapOptionListenOnly if self.listen_only else _kCGEventTapOptionDefault
+            tap = libs.cg.CGEventTapCreate(
+                _kCGSessionEventTap, _kCGHeadInsertEventTap, option, self.mask, self._callback, None
+            )
+            if not tap:
+                return  # refused: missing Input Monitoring / Accessibility permission (error stays "")
+            tap_box[0] = tap
+            source = libs.cf.CFMachPortCreateRunLoopSource(None, tap, 0)
+            self._loop = libs.cf.CFRunLoopGetCurrent()
+            libs.cf.CFRunLoopAddSource(self._loop, source, libs.common_modes)
+            libs.cg.CGEventTapEnable(tap, True)
+            self._ok = True
+        except (OSError, AttributeError, ValueError, TypeError, ctypes.ArgumentError) as exc:
+            self.error = str(exc) or type(exc).__name__
+            logger.error("Event tap %s could not start: %s", self.name, self.error)
             return
-        tap_box[0] = tap
-        source = libs.cf.CFMachPortCreateRunLoopSource(None, tap, 0)
-        self._loop = libs.cf.CFRunLoopGetCurrent()
-        libs.cf.CFRunLoopAddSource(self._loop, source, libs.common_modes)
-        libs.cg.CGEventTapEnable(tap, True)
-        self._ok = True
-        self._ready.set()
+        finally:
+            self._ready.set()  # start() never waits out its timeout, whatever happened above
         try:
             libs.cf.CFRunLoopRun()
         finally:

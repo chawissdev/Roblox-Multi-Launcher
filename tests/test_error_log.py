@@ -76,6 +76,56 @@ class ErrorLogFileTests(unittest.TestCase):
             error_log.append(os.path.join(blocker, "error.log"), "x")  # parent is a file
 
 
+class NativeCrashLogTests(unittest.TestCase):
+    def test_crash_log_keeps_a_native_crash_stack(self):
+        import subprocess
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, "crash.log")
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        code = (
+            "import faulthandler, sys\n"
+            "from app.core import error_log\n"
+            "assert error_log.enable_native_crash_log(sys.argv[1])\n"
+            "faulthandler._sigsegv()\n"  # what a bad ctypes call does
+        )
+        proc = subprocess.run([sys.executable, "-c", code, path], cwd=root, capture_output=True, timeout=60)
+        self.assertNotEqual(proc.returncode, 0)
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("--- launcher started", text)
+        self.assertIn("Fatal Python error", text)
+
+    def test_crash_log_path_is_next_to_error_log_and_big_files_restart(self):
+        import faulthandler
+
+        self.assertEqual(os.path.dirname(error_log.crash_log_path()), os.path.dirname(app_config.ERROR_LOG))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, "crash.log")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("x" * (error_log.MAX_BYTES + 10))
+        was_enabled = faulthandler.is_enabled()
+        try:
+            self.assertTrue(error_log.enable_native_crash_log(path))
+            self.assertLess(os.path.getsize(path), 200)
+        finally:
+            faulthandler.disable()
+            if was_enabled:
+                faulthandler.enable()
+            error_log._state.pop("crash_file").close()
+
+    def test_only_macos_turns_it_on(self):
+        import inspect
+
+        import app
+
+        src = inspect.getsource(app.main)
+        self.assertIn('if sys.platform == "darwin":', src)
+        self.assertIn("error_log.enable_native_crash_log()", src)
+
+
 class ErrorLogHookTests(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.TemporaryDirectory()

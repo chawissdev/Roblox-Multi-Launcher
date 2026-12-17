@@ -2,9 +2,21 @@
 
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from app.core.roblox_api import RobloxAPI
+from app.core.relaunch_guard import (
+    PAUSE_OFFLINE,
+    PAUSE_ROBLOX_DOWN,
+    PAUSE_STATUS,
+    PAUSE_TEXT,
+    PAUSE_UPDATING,
+    SIGNED_OUT_STATUS,
+    PauseTracker,
+    RelaunchBreaker,
+    UpdateDetector,
+    format_wait,
+)
+from app.core.roblox_api import AuthExpiredError, RobloxAPI, is_network_error
 from app.services.launcher_service import (
     apply_presence_to_account,
     launch_single_account,
@@ -17,6 +29,16 @@ from app.system.win_utils import scan_session
 WATCHER_SERVER_DEFAULT = "Account Default"
 WATCHER_SERVER_SMALLEST = "Smallest Server"
 WATCHER_SERVER_OPTIONS = (WATCHER_SERVER_DEFAULT, WATCHER_SERVER_SMALLEST)
+STUCK_UPDATE_SECS = 600  # paused for "Roblox updating" this long: tell the user to check the installer
+
+
+@dataclass
+class _WatcherGuards:
+    """Watcher state kept between checks: crash breaker, pause reason, Roblox update detection."""
+
+    breaker: RelaunchBreaker = field(default_factory=RelaunchBreaker)
+    pause: PauseTracker = field(default_factory=PauseTracker)
+    updates: UpdateDetector = field(default_factory=UpdateDetector)
 
 
 @dataclass
@@ -128,14 +150,17 @@ class WatcherMixin:
             relaunch_queue = self._watcher_scan(candidates, presences, cycle)
             if relaunch_queue is None:  # a launch started meanwhile; it owns the accounts now
                 return
+            paused = self._watcher_check_pause(relaunch_queue)
             self.after(0, self._refresh_table)
 
             relaunched = 0
-            if relaunch_queue and not self.is_launching:
+            if relaunch_queue and not paused and not self.is_launching:
                 relaunched = self._watcher_relaunch(relaunch_queue, cycle)
 
             ts = time.strftime("%H:%M:%S")
             msg = f"Last check {ts}: {len(candidates)} monitored · {relaunched} relaunched."
+            if paused:
+                msg = f"Last check {ts}: paused ({PAUSE_TEXT[paused]}) · {len(relaunch_queue)} waiting."
             self.after(0, lambda m=msg: self.watcher_status_var.set(m))
         finally:
             self._watcher_busy = False
@@ -166,7 +191,8 @@ class WatcherMixin:
                     self._last_presence_ts = time.monotonic()
                     self._last_watcher_checked_all = len(candidates) == len(self.accounts)
                 except Exception as e:
-                    self._append_log(f"[Watcher] Presence API skipped: {e}")
+                    if not self._watcher_guards().pause.reason:  # paused: already reported once
+                        self._append_log(f"[Watcher] Presence API skipped: {e}")
         return presences
 
     def _watcher_scan(self, candidates: list, presences: dict, cycle: "_WatcherCycle"):
@@ -177,6 +203,7 @@ class WatcherMixin:
         """
         now = time.time()
         relaunch_queue = []
+        breaker = self._watcher_guards().breaker
         with scan_session(self.win_utils):
             for idx, acc in candidates:
                 if self.is_launching:
@@ -192,6 +219,12 @@ class WatcherMixin:
 
                 if uid in presences:
                     apply_presence_to_account(acc, presences[uid])
+
+                if not pids and breaker.is_stopped(acc):
+                    # Signed out: relaunching can't help, so it never joins the queue (no outage
+                    # probe, no "Disconnected" flicker) until the user launches it by hand.
+                    acc["_status"] = SIGNED_OUT_STATUS
+                    continue
 
                 last_ts = float(acc.get("_last_launch_ts") or 0.0)
                 reason = self._watcher_health_reason(acc, pids, presences.get(uid), cycle, now, last_ts)
@@ -256,14 +289,17 @@ class WatcherMixin:
                 if self.is_launching or (not getattr(self, "_watcher_enabled", cycle.watcher_on) and not cycle.manual):
                     break
                 skip, fresh_pids = self._watcher_recheck_before_relaunch(acc, reason, cycle)
-                if skip:
+                if skip or not self._watcher_breaker_allows(acc):
                     continue
 
                 if not prepared:
                     prepare_launch_environment(self, opts=cycle.opts)
                     prepared = True
 
-                ok, launch_elapsed = self._watcher_relaunch_one(acc, reason, fresh_pids, cycle, server_state)
+                ok, launch_elapsed, offline = self._watcher_relaunch_one(acc, reason, fresh_pids, cycle, server_state)
+                if offline:
+                    self._watcher_set_pause(PAUSE_OFFLINE)
+                    break
                 if ok:
                     relaunched += 1
 
@@ -316,8 +352,11 @@ class WatcherMixin:
 
     def _watcher_relaunch_one(
         self, acc: dict, reason: str, fresh_pids: list, cycle: "_WatcherCycle", server_state: dict
-    ) -> tuple[bool, float]:
-        """Close what is left of the account's client and launch it again: `(launched, seconds taken)`."""
+    ) -> tuple[bool, float, bool]:
+        """Close what is left of the account's client and launch it again.
+
+        Returns `(launched, seconds taken, connection lost)`.
+        """
         uname = acc.get("username", "Unknown")
         acc["_status"] = "Relaunching..."
         self.after(0, self._refresh_table)
@@ -327,6 +366,8 @@ class WatcherMixin:
             acc["_pids"] = []
         ok = False
         launch_elapsed = 0.0
+        prev_launch_ts = float(acc.get("_last_launch_ts") or 0.0)
+        breaker = self._watcher_guards().breaker
         try:
             launched, launch_elapsed, details = launch_single_account(
                 self,
@@ -338,11 +379,115 @@ class WatcherMixin:
                 log_prefix="[Auto-Relaunch] ",
                 opts=cycle.opts,
             )
+            breaker.record_attempt(acc, prev_launch_ts)
             if launched:
                 ok = True
                 self._append_log(f"[Auto-Relaunch] Relaunched {uname} ({details})")
+                self._watcher_notify("relaunch", f"🔄 **{uname}** relaunched ({reason}).")
+        except AuthExpiredError as e:
+            breaker.stop(acc, "Signed out")
+            acc["_status"] = SIGNED_OUT_STATUS
+            msg = f"{uname} is signed out (cookie no longer works); the Watcher stops relaunching it."
+            self._append_log(f"[Auto-Relaunch] {msg} Add the account again, then launch it once. ({e})")
+            self._watcher_notify("signed_out", f"🔒 **{uname}** is signed out. Re-add the account to bring it back.")
         except Exception as e:
+            if is_network_error(e):
+                acc["_status"] = PAUSE_STATUS[PAUSE_OFFLINE]
+                self._append_log(f"[Auto-Relaunch] {uname}: could not reach Roblox ({e}).")
+                self.after(0, self._refresh_table)
+                return False, launch_elapsed, True
+            breaker.record_attempt(acc, prev_launch_ts)
             acc["_status"] = f"Error: {str(e)[:40]}"
             self._append_log(f"[Auto-Relaunch] Error on {uname}: {e}")
         self.after(0, self._refresh_table)
-        return ok, launch_elapsed
+        return ok, launch_elapsed, False
+
+    # -----------------------------
+    # Pause (offline / Roblox down / updating) and crash breaker
+    # -----------------------------
+    def _watcher_guards(self) -> "_WatcherGuards":
+        guards = getattr(self, "_watcher_guard_state", None)
+        if guards is None:
+            guards = self._watcher_guard_state = _WatcherGuards()
+        return guards
+
+    def _watcher_notify(self, kind: str, text: str) -> None:
+        """Forward a Watcher event to the notifier (Discord), when the app has one."""
+        notify = getattr(self, "_notify_event", None)
+        if callable(notify):
+            notify(kind, text)
+
+    def _watcher_connectivity(self) -> str:
+        """"online", "offline" or "roblox_down" (worker thread; one short request)."""
+        return RobloxAPI.check_connectivity()
+
+    def _watcher_roblox_updating(self) -> bool:
+        procs_fn = getattr(self.win_utils, "roblox_updater_processes", None)
+        procs = procs_fn() if callable(procs_fn) else ()
+        if not isinstance(procs, (set, frozenset, list, tuple)):
+            procs = ()
+        return self._watcher_guards().updates.update(procs)
+
+    def _watcher_pause_reason(self) -> str:
+        if self._watcher_roblox_updating():
+            return PAUSE_UPDATING
+        net = self._watcher_connectivity()
+        return net if net in (PAUSE_OFFLINE, PAUSE_ROBLOX_DOWN) else ""
+
+    def _watcher_check_pause(self, relaunch_queue: list) -> str:
+        """Pause reason for this check ("" = go ahead). Probes only when something needs a relaunch
+        or the Watcher is already paused (to notice the end of the pause)."""
+        if not relaunch_queue and not self._watcher_guards().pause.reason:
+            return ""
+        reason = self._watcher_pause_reason()
+        self._watcher_set_pause(reason)
+        if self._watcher_guards().pause.take_long_pause_notice(PAUSE_UPDATING, STUCK_UPDATE_SECS):
+            # Updates take a minute or two; an installer open this long is usually an error dialog
+            # ("another RobloxPlayerInstaller is running") waiting for OK.
+            msg = (
+                f"Roblox's installer has been open for over {format_wait(STUCK_UPDATE_SECS)}. If it shows an "
+                "error, click OK (or close it) so the Watcher can relaunch accounts again."
+            )
+            self._append_log(f"[Watcher] {msg}")
+            self._watcher_notify("paused", f"⚠️ {msg}")
+        if reason:
+            for _, acc, _, _ in relaunch_queue:
+                if acc.get("_status") != SIGNED_OUT_STATUS:
+                    acc["_status"] = PAUSE_STATUS[reason]
+        return reason
+
+    def _watcher_set_pause(self, reason: str) -> None:
+        """Record the pause reason; log and notify only when it changes."""
+        guards = self._watcher_guards()
+        changed, prev, paused_secs = guards.pause.update(reason)
+        if not changed:
+            return
+        if reason:
+            msg = f"Watcher paused: {PAUSE_TEXT[reason]}. Nothing is relaunched or closed until it is back."
+            self._append_log(f"[Watcher] {msg}")
+            self._watcher_notify("paused", f"⏸️ {msg}")
+            return
+        # Disconnects caused by the outage/update say nothing about the accounts: reset the breaker.
+        guards.breaker.forgive_all()
+        what = "Roblox update finished" if prev == PAUSE_UPDATING else "Connection is back"
+        msg = f"{what} after {format_wait(paused_secs)}; the Watcher relaunches dropped accounts again."
+        self._append_log(f"[Watcher] {msg}")
+        self._watcher_notify("resumed", f"▶️ {msg}")
+
+    def _watcher_breaker_allows(self, acc: dict) -> bool:
+        """False (and the row shows why) while the crash breaker holds this account back."""
+        breaker = self._watcher_guards().breaker
+        allowed, wait, stopped = breaker.check(acc)
+        if allowed:
+            return True
+        uname = acc.get("username", "Unknown")
+        if stopped:
+            acc["_status"] = SIGNED_OUT_STATUS
+        else:
+            acc["_status"] = f"Retry in {format_wait(wait)}"
+            if breaker.take_backoff_notice(acc):
+                msg = f"{uname} keeps dropping soon after each launch; waiting longer between relaunches."
+                self._append_log(f"[Auto-Relaunch] {msg} Next try in {format_wait(wait)}.")
+                self._watcher_notify("backoff", f"⚠️ **{uname}** keeps crashing; next relaunch in {format_wait(wait)}.")
+        self.after(0, self._refresh_table)
+        return False

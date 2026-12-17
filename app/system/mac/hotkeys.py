@@ -17,6 +17,7 @@ import threading
 
 from app.system.hotkeys import normalize_bindings
 from app.system.mac import keycodes
+from app.system.mac.quartz import tap_problem  # pure helper: importing quartz loads no framework
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +80,7 @@ class MacHotkeyManager:
         self.registered_ids: list[int] = []
         self.failed_ids: list[int] = []
         self.permission_problem = ""
+        self._start_error = ""  # why the tap failed when it was not the permission
 
     @property
     def quartz(self):
@@ -104,21 +106,23 @@ class MacHotkeyManager:
             if not self._prompted:
                 self._prompted = True
                 return bool(self.quartz.listen_allowed(prompt=True))
-        except OSError:
-            pass  # not on macOS (tests): treated as no permission, reported below
+        except OSError as exc:  # the frameworks did not load: say so instead of blaming the permission
+            self._start_error = str(exc) or type(exc).__name__
         return False
 
     def start(self) -> list[int]:
         if self._running():
             return list(self.registered_ids)
         self.permission_problem = ""
+        self._start_error = ""
         tap = None
         if self._listen_allowed():
             tap = self.quartz.EventTap(1 << KEY_DOWN, self._on_event, listen_only=True, name="GlobalHotkeyLoop")
             if not tap.start():
+                self._start_error = getattr(tap, "error", "")
                 tap = None
         if tap is None:
-            self.permission_problem = INPUT_MONITORING_MESSAGE
+            self.permission_problem = tap_problem("Global hotkeys", self._start_error, INPUT_MONITORING_MESSAGE)
             self.registered_ids, self.failed_ids = [], sorted(self.bindings)
             return []
         self._tap = tap

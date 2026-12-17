@@ -369,6 +369,36 @@ class WindowsUtils:
         """Return PIDs of all running RobloxPlayerBeta.exe processes."""
         return list(self._enum_roblox_process_map().keys())
 
+    _UPDATER_EXES = frozenset(
+        {
+            "robloxplayerinstaller.exe",
+            "robloxplayerinstallerbeta.exe",
+            "robloxplayerlauncher.exe",
+            "robloxplayerlauncherbeta.exe",
+        }
+    )
+
+    def roblox_updater_processes(self) -> set:
+        """Lower-case names of running Roblox installer/launcher processes (see relaunch_guard.UpdateDetector)."""
+        if not self.is_windows:
+            return set()
+        snap = self.kernel32.CreateToolhelp32Snapshot(self.TH32CS_SNAPPROCESS, 0)
+        if not snap or snap == self.INVALID_HANDLE_VALUE:
+            return set()
+        found = set()
+        try:
+            entry = _PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+            ok = self.kernel32.Process32FirstW(snap, ctypes.byref(entry))
+            while ok:
+                exe = entry.szExeFile.lower()
+                if exe in self._UPDATER_EXES:
+                    found.add(exe)
+                ok = self.kernel32.Process32NextW(snap, ctypes.byref(entry))
+        finally:
+            self.kernel32.CloseHandle(snap)
+        return found
+
     def close_roblox_singleton_handles(self) -> int:
         """Close every single-instance handle inside running Roblox processes.
 

@@ -366,8 +366,32 @@ class MacUtils(WindowsUtils):
         )
         return (int(front["id"]), int(front["pid"])) if front else (0, 0)
 
+    def _app_frontmost(self, pid: int) -> bool:
+        """Accessibility's AXFrontmost for `pid`; False if this quartz can't tell (never guesses)."""
+        is_app_front = getattr(self.quartz, "is_frontmost", None)
+        if not callable(is_app_front):
+            return False
+        try:
+            return bool(is_app_front(int(pid)))
+        except OSError:
+            return False
+
     def _is_hwnd_focused(self, hwnd) -> bool:
-        return bool(hwnd) and self.foreground_window()[0] == int(hwnd)
+        """True if this CGWindowID is the window keys go to: macros, the recorder and focus checks use it.
+
+        Metal full-screen windows can sit above layer 0, so `foreground_window()` then names another app's
+        window (or none). The window then counts as focused if it is on screen and its app is frontmost
+        (AXFrontmost), the same rule as Anti-AFK. Another window of the same app in front never counts.
+        """
+        if not hwnd:
+            return False
+        front_id, front_pid = self.foreground_window()
+        if front_id == int(hwnd):
+            return True
+        win = self._cg_window(hwnd)
+        if not win or not win["onscreen"] or front_pid == int(win["pid"]):
+            return False
+        return self._app_frontmost(int(win["pid"]))
 
     # --- Accessibility (move / resize / minimize / focus) ------------------------------------
     def _ax_ready(self) -> bool:
@@ -444,12 +468,34 @@ class MacUtils(WindowsUtils):
                 self.quartz.set_frame(win, x, y, w, h)
             return len(wins)
 
+    def _activate_app(self, pid: int) -> bool:
+        """Bring app `pid` to the front. The launcher itself is activated without Accessibility:
+        AX calls aimed at our own process from a worker thread crash the app (see quartz.activate_process)."""
+        if int(pid) != os.getpid():
+            return bool(self.quartz.set_frontmost(pid))
+        activate = getattr(self.quartz, "activate_process", None)
+        if not callable(activate):
+            return False
+        try:
+            return bool(activate(int(pid)))
+        except OSError:
+            return False
+
     def focus_window(self, hwnd: int) -> bool:
-        """Bring the Roblox window with this CGWindowID to the front."""
+        """Bring the Roblox window with this CGWindowID to the front.
+
+        A window of the launcher itself (a macro restoring the window that was in front before it ran)
+        only gets its app activated: never Accessibility on our own Tk windows.
+        """
         win_info = self._cg_window(hwnd)
-        if not win_info or not self._ax_ready():
+        if not win_info:
             return False
         pid = int(win_info["pid"])
+        if pid == os.getpid():
+            self._activate_app(pid)
+            return self._is_hwnd_focused(hwnd)
+        if not self._ax_ready():
+            return False
         self.quartz.set_frontmost(pid)
         with self.quartz.app_windows(pid) as wins:
             match = next((w for w in wins if self.quartz.window_id(w) == int(hwnd)), None)
@@ -463,8 +509,8 @@ class MacUtils(WindowsUtils):
     def set_window_minimized(self, hwnd: int, minimized: bool) -> bool:
         """Minimize or restore the one window with this CGWindowID (needs Accessibility)."""
         win_info = self._cg_window(hwnd)
-        if not win_info or not self._ax_ready():
-            return False
+        if not win_info or int(win_info["pid"]) == os.getpid() or not self._ax_ready():
+            return False  # never Accessibility on the launcher's own windows
         with self.quartz.app_windows(int(win_info["pid"])) as wins:
             match = next((w for w in wins if self.quartz.window_id(w) == int(hwnd)), None)
             return bool(match is not None and self.quartz.set_minimized(match, minimized))
@@ -475,8 +521,7 @@ class MacUtils(WindowsUtils):
         if front_pid == pid:
             return not wid or front_id == wid or front_id not in other_wids
         # Borderless / Metal Fullscreen windows can sit above layer 0, leaving foreground_window() on another app/0.
-        is_app_front = getattr(self.quartz, "is_frontmost", None)
-        return bool(callable(is_app_front) and is_app_front(pid))
+        return self._app_frontmost(pid)
 
     def _send_esc_burst(self, pid: int, wid: int, esc_count: int, other_wids: set) -> bool:
         """Send `esc_count` Esc presses with a >2-frame hold so Roblox's 60 Hz poll registers each press."""
@@ -594,7 +639,7 @@ class MacUtils(WindowsUtils):
         finally:
             if focused_any and prev_pid:
                 with contextlib.suppress(OSError):
-                    self.quartz.set_frontmost(prev_pid)
+                    self._activate_app(prev_pid)  # "Run now" from the launcher: no AX on ourselves
             self._maint_lock.release()
 
     # --- Windows-only features ---------------------------------------------------------------

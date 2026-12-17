@@ -45,6 +45,7 @@ class SettingsView(tk.Frame):
         self._build_launch_section()
         if fflags_here:
             self._build_fflags_section()
+        self._build_discord_section()
         self._build_privacy_section()
 
     def _build_profile_section(self):
@@ -213,6 +214,82 @@ class SettingsView(tk.Frame):
         )
         reset_btn.pack(side="left")
         attach_tooltip(reset_btn, "Remove the launcher's FPS / graphics / FFlag changes from Roblox and untick these options.")
+
+    def _discord_entry_row(self, parent, label: str, var, tooltip: str, secret: bool = False) -> tk.Entry:
+        row = tk.Frame(parent, bg=THEME["card"])
+        row.pack(fill="x", pady=1)
+        tk.Label(row, text=label, width=14, anchor="w", bg=THEME["card"], fg=THEME["fg_dim"], font=FONTS["sm"]).pack(
+            side="left"
+        )
+        ent = make_entry(row, var, width=28)
+        if secret:
+            ent.configure(show="•")
+        ent.pack(side="left", fill="x", expand=True, padx=(4, 0), ipady=1)
+        ent.bind("<FocusOut>", lambda _e: self.app._on_discord_setting_changed())
+        ent.bind("<Return>", lambda _e: self.app._on_discord_setting_changed())
+        attach_tooltip(ent, tooltip)
+        return ent
+
+    def _build_discord_section(self):
+        """Webhook notifications and the remote-control bot."""
+        d_sec = make_section(self.inner, "DISCORD")
+        hook_ent = self._discord_entry_row(
+            d_sec,
+            "Webhook URL:",
+            self.app.discord_webhook_var,
+            "Channel settings → Integrations → Webhooks → New Webhook → Copy Webhook URL.\n"
+            "Watcher events (relaunches, internet down, Roblox updating, signed-out accounts) are posted there.",
+            secret=True,
+        )
+        self.discord_webhook_entry = hook_ent
+        n_row = tk.Frame(d_sec, bg=THEME["card"])
+        n_row.pack(fill="x", pady=(2, 4))
+        make_check(
+            n_row, "Relaunches", self.app.discord_notify_relaunch_var, cmd=self.app._on_discord_setting_changed, font_size=8
+        ).pack(side="left", padx=(0, 10))
+        prob_chk = make_check(
+            n_row, "Problems", self.app.discord_notify_problems_var, cmd=self.app._on_discord_setting_changed, font_size=8
+        )
+        prob_chk.pack(side="left")
+        attach_tooltip(prob_chk, "Watcher paused (internet / Roblox down, Roblox updating), crash loops, signed-out accounts.")
+        test_btn = make_btn(n_row, "Send Test", self.app._discord_test_webhook, padx=7, pady=1, font_size=8)
+        test_btn.pack(side="right")
+        attach_tooltip(test_btn, "Post a test message to the webhook.")
+        self._build_discord_bot_rows(d_sec)
+
+    def _build_discord_bot_rows(self, d_sec):
+        bot_chk = make_check(
+            d_sec,
+            "Remote control bot (!status, !launch, !stop, !relaunch, !watcher)",
+            self.app.discord_bot_enabled_var,
+            cmd=self.app._on_discord_setting_changed,
+            font_size=8,
+        )
+        bot_chk.pack(anchor="w", pady=(2, 1))
+        attach_tooltip(
+            bot_chk,
+            "Control the launcher from Discord (e.g. your phone). Create a bot in the Discord Developer Portal, "
+            "turn on Bot → Message Content Intent, invite it to a private server, then fill in the fields below. "
+            "Only the user IDs you allow can run commands.",
+        )
+        self._discord_entry_row(
+            d_sec, "Bot token:", self.app.discord_bot_token_var, "Developer Portal → your app → Bot → Reset Token.", secret=True
+        )
+        self._discord_entry_row(
+            d_sec,
+            "Channel ID:",
+            self.app.discord_channel_var,
+            "Turn on Discord's Developer Mode, then right-click the channel → Copy Channel ID. Use a private channel.",
+        )
+        self._discord_entry_row(
+            d_sec,
+            "Allowed users:",
+            self.app.discord_allowed_var,
+            "Your Discord user ID (right-click your name → Copy User ID). Separate several with commas.",
+        )
+        tk.Label(
+            d_sec, textvariable=self.app.discord_status_var, bg=THEME["card"], fg=THEME["fg_muted"], font=FONTS["sm"]
+        ).pack(anchor="w", pady=(3, 0))
 
     def _build_privacy_section(self):
         # Section 3: Privacy & Security

@@ -89,6 +89,11 @@ class _App(watcher.WatcherMixin):
     def _get_any_cookie(self):
         return "cookie"
 
+    def _watcher_connectivity(self):
+        # Pause/offline handling is covered in test_watcher.py; here the connection is always up,
+        # which must leave the recorded decision table unchanged.
+        return "online"
+
 
 def _make_app(cls, r, rec):
     app = cls.__new__(cls)

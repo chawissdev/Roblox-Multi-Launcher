@@ -294,7 +294,8 @@ Filled in per phase below; the consolidated list is at the end of this file.
 - **Launcher.**
   - New `Roblox Multi-Launcher.command` (LF; `.gitattributes` keeps it LF).
   - It looks for a Python ≥ 3.10 with tkinter: python.org framework, Homebrew (Apple Silicon, then
-    Intel), then `/usr/bin/python3`.
+    Intel), then `/usr/bin/python3` only when Apple's Command Line Tools are installed
+    (`xcode-select -p`), so the stub never pops up the install dialog.
   - If none is found, it shows an alert pointing to python.org.
   - **Commit note:** git must record it as executable: `git update-index --chmod=+x "Roblox Multi-Launcher.command"`.
 - **Windows unchanged — screenshots.**
@@ -770,3 +771,73 @@ be a legacy certificate OpenSSL doesn't count as a CA; it now picks one that is.
 3. Remove Accessibility for Terminal/Python, restart, "Run now" with Roblox running. Expect the
    Accessibility explanation, not "Anti-AFK 0".
 4. Launch an account, then Close on that row. Expect only that client to close.
+
+## Code review fixes (2026-12-12)
+
+From the review of commit `03ce10b`. Windows paths are unchanged; the goldens still pass.
+
+1. **Macros and the recorder in Metal full screen.** `MacUtils._is_hwnd_focused()` (used by
+   `MacForegroundInput` and the recorder) only compared with `foreground_window()`, which can name
+   another app when the game sits above layer 0, so macros would skip every step as "focus refused".
+   It now also accepts the window when it is on screen and its app is frontmost (`AXFrontmost`), the
+   same rule Anti-AFK uses (`_app_frontmost()`, shared). Another window of the same app in front, an
+   off-screen window, a quartz without `is_frontmost` or an AX error still count as not focused.
+2. **Real error instead of "grant Input Monitoring".** `quartz.EventTap._run()` raised before setting
+   `_ready` when the frameworks failed to load, so `start()` waited out its timeout and the hotkeys and
+   recorder blamed the permission. Setup is now in `try/finally`: `_ready` is always set and the reason
+   is kept in `tap.error` (and logged). The `OSError` from `listen_allowed()` is kept too.
+   `quartz.tap_problem()` turns either into "Global hotkeys / Recording could not start: macOS Quartz
+   could not load: …"; a refused tap with no error still shows the permission advice. New
+   `quartz.load_error()`; `available()` uses it.
+3. **No Xcode dialog from the launcher.** `/usr/bin/python3` is a stub until the Command Line Tools are
+   installed, and running it pops up an install dialog. `Roblox Multi-Launcher.command` now tries it
+   only when `/usr/bin/xcode-select -p` succeeds. Still LF and executable (100755).
+4. **Startup not held up by certificates.** `roblox_api` built its opener at import, and on macOS that
+   can run `/usr/bin/security` (up to 15 s). On macOS `_OPENER` now starts as `None` and `_opener()`
+   builds it once, under a lock, on the first request (normally a background thread). Windows still
+   builds it at import, as before.
+
+**Tests (mock only):** `tests/test_mac_windows.py` (full-screen focus rules, `EventTap` load failure
+returns at once with `error`, `tap_problem`/`load_error`), `tests/test_mac_input.py` (keys reach a
+full-screen window; hotkeys and recorder report a load failure or `tap.error`, then the permission
+advice again once it is only the permission), `tests/test_mac_ui.py` (the stub is tried only after the
+`xcode-select` check), `tests/test_mac_first_run.py` (Windows builds the opener at import; as darwin
+nothing is built at import and racing first requests build it once).
+
+**Manual checks on a Mac:**
+1. Roblox in full screen (green button): run a macro with "Active Roblox". Expect the steps to run,
+   not "focus refused".
+2. On a Mac without Command Line Tools and without python.org/Homebrew Python, open the `.command`.
+   Expect the python.org alert, no "install developer tools" dialog.
+3. Start the app: the window should appear at once, also on a first run.
+
+## Launcher closed when a macro stopped (2026-12-12)
+
+**Report from the Mac:** stopping a macro, with the Stop button or a hotkey, closed the launcher.
+
+**Cause:** when a macro run ends, `MacForegroundInput` gives focus back to the window that was in front
+before it started, which is usually the launcher itself. `MacUtils.focus_window()` did this with
+Accessibility (`AXFrontmost`, then `AXMain` / `AXFocused` / `AXRaise` on the launcher's own Tk window)
+from the macro's worker thread. AppKit answers AX requests aimed at our own process on the Tk main
+thread, behind Tk's back, and that can kill the process with no Python error (nothing in error.log).
+Anti-AFK "Run now" handed focus back to the launcher the same way (`AXFrontmost` only).
+
+**Fix:**
+- New `quartz.activate_process(pid)`: Process Manager activation only (`GetProcessForPID` +
+  `SetFrontProcessWithOptions`), no Accessibility.
+- `MacUtils._activate_app(pid)`: our own PID uses only `activate_process`; any other app keeps
+  `set_frontmost`. `focus_window()` on a launcher window only activates the app;
+  `set_window_minimized()` refuses the launcher's windows; Anti-AFK hands focus back through `_activate_app`.
+- **crash.log (macOS only):** `error_log.enable_native_crash_log()` turns on `faulthandler`, so a crash
+  in native code writes every thread's Python stack to `crash.log` next to error.log (stacks only, no
+  values; restarted once over 256 KB). Windows does not turn it on.
+
+**Tests (mock only):** `tests/test_mac_windows.py` (launcher refocus without AX, with and without
+`activate_process`; Anti-AFK hand-back), `tests/test_mac_input.py` (a macro session ending gives focus
+back to the launcher without AX), `tests/test_error_log.py` (a forced segfault in a child process
+leaves its stack in crash.log; size limit; only `darwin` turns it on).
+
+**Manual checks on a Mac:**
+1. Run a macro from the launcher, then press Stop. Expect the launcher to stay open and come to the front.
+2. Run it again and stop it with the Play/Stop hotkey while Roblox is in front. Expect the same.
+3. If it still closes: send `crash.log` from the data folder (it holds Python stacks only).

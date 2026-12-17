@@ -22,6 +22,7 @@ import time
 from app.core.macro_model import clamp_unit
 from app.system import input_recorder as win_rec
 from app.system.mac import keycodes
+from app.system.mac.quartz import tap_problem  # pure helper: importing quartz loads no framework
 
 logger = logging.getLogger(__name__)
 
@@ -92,14 +93,15 @@ def translate_event(data: dict, own_pid: int | None = None):
 
 
 def _listen_allowed(quartz, prompted: dict) -> bool:
+    """Input Monitoring check. A framework that did not load is kept in `prompted["error"]`."""
     try:
         if quartz.listen_allowed():
             return True
         if not prompted.get("done"):
             prompted["done"] = True
             return bool(quartz.listen_allowed(prompt=True))
-    except OSError:
-        pass  # not on macOS (tests): treated as no permission
+    except OSError as exc:  # the frameworks did not load: reported instead of the permission advice
+        prompted["error"] = str(exc) or type(exc).__name__
     return False
 
 
@@ -142,8 +144,9 @@ class MacInputRecorder(win_rec.InputRecorder):
         if self._running:
             return False
         self._start_error = None
+        self._prompted.pop("error", None)
         if not _listen_allowed(self.quartz, self._prompted):
-            self._start_error = RECORD_PERMISSION_MESSAGE
+            self._start_error = tap_problem("Recording", self._prompted.get("error", ""), RECORD_PERMISSION_MESSAGE)
             return False
         self._raw_queue = queue.Queue()
         self._stop_event.clear()
@@ -163,7 +166,7 @@ class MacInputRecorder(win_rec.InputRecorder):
         mask = self.quartz.KEY_EVENTS_MASK | self.quartz.MOUSE_EVENTS_MASK
         self._tap = self.quartz.EventTap(mask, self._on_event, listen_only=True, name="MacroRecorderHook")
         if not self._tap.start():
-            self._start_error = RECORD_PERMISSION_MESSAGE
+            self._start_error = tap_problem("Recording", getattr(self._tap, "error", ""), RECORD_PERMISSION_MESSAGE)
             self.stop()
             return False
         return True

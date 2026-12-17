@@ -5,6 +5,7 @@ import os
 import random
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -39,6 +40,22 @@ def _check_job_id(value) -> str:
     return s
 
 
+class AuthExpiredError(RuntimeError):
+    """Roblox answered 401: the account's cookie no longer signs in (signed out, password changed, ...).
+
+    A RuntimeError like every other API failure, so existing `except RuntimeError` keeps working;
+    callers that care (the Watcher, the startup sign-in check) can tell it apart.
+    """
+
+
+def is_network_error(exc: BaseException) -> bool:
+    """True when `exc` means "could not reach the server" (no internet, DNS, timeout, reset), not an
+    answer from Roblox. HTTPError is an answer, so it is not a network error."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return False
+    return isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError))
+
+
 class _RobloxOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
     """urllib copies request headers (our Cookie header included) to wherever a redirect points,
     even another host or plain http. Follow only https redirects that stay on roblox.com."""
@@ -66,14 +83,29 @@ def _build_opener():
     return urllib.request.build_opener(*handlers)
 
 
-_OPENER = _build_opener()
+# Windows builds the opener at import, exactly as before. macOS builds it on first use: finding Python's
+# root certificates may run /usr/bin/security (up to 15 s), which must not hold up starting the app.
+_OPENER = None if sys.platform == "darwin" else _build_opener()
+_OPENER_LOCK = threading.Lock()
+
+
+def _opener():
+    """The shared opener, built once (on macOS by the first request, usually a background thread)."""
+    global _OPENER
+    if _OPENER is None:
+        with _OPENER_LOCK:
+            if _OPENER is None:
+                _OPENER = _build_opener()
+    return _OPENER
 
 
 class RobloxAPI:
     USER_AGENT = "Roblox/WinInet"
 
     @staticmethod
-    def _request(url: str, cookie: str = "", method: str = "GET", body: bytes = None, extra_headers: dict = None):
+    def _request(
+        url: str, cookie: str = "", method: str = "GET", body: bytes = None, extra_headers: dict = None, timeout: float = 15
+    ):
         headers = {
             "User-Agent": RobloxAPI.USER_AGENT,
             "Referer": "https://www.roblox.com/",
@@ -88,7 +120,7 @@ class RobloxAPI:
             headers.update(extra_headers)
         req = urllib.request.Request(url, data=body, headers=headers, method=method)
         try:
-            with _OPENER.open(req, timeout=15) as resp:
+            with _opener().open(req, timeout=timeout) as resp:
                 return resp.status, dict(resp.headers), resp.read().decode("utf-8", errors="replace")
         except urllib.error.HTTPError as e:
             return e.code, dict(e.headers), e.read().decode("utf-8", errors="replace")
@@ -116,9 +148,25 @@ class RobloxAPI:
     @staticmethod
     def get_authenticated_user(cookie: str) -> dict:
         status, _, text = RobloxAPI._request("https://users.roblox.com/v1/users/authenticated", cookie)
+        if status == 401:
+            raise AuthExpiredError(f"Cookie invalid or expired (HTTP {status}): {text[:200]}")
+        if status == 429 or status >= 500:  # says nothing about the cookie
+            what = "rate limited" if status == 429 else "having problems"
+            raise RuntimeError(f"Roblox is {what} (HTTP {status}); try again in a minute.")
         if status != 200:
             raise RuntimeError(f"Cookie invalid or expired (HTTP {status}): {text[:200]}")
         return json.loads(text)
+
+    @staticmethod
+    def check_connectivity(timeout: float = 6.0) -> str:
+        """Can we reach Roblox right now? "online", "offline" (no answer at all: internet down,
+        DNS, timeout) or "roblox_down" (Roblox answered 5xx). Any other answer, 4xx and 429
+        included, means the connection works. No cookie is sent."""
+        try:
+            status, _, _ = RobloxAPI._request("https://users.roblox.com/v1/users/1", timeout=timeout)
+        except Exception as e:
+            return "offline" if is_network_error(e) or isinstance(e, OSError) else "online"
+        return "roblox_down" if status >= 500 else "online"
 
     @staticmethod
     def get_auth_ticket(cookie: str) -> str:
@@ -128,6 +176,8 @@ class RobloxAPI:
             body=b"",
             extra_headers={"Content-Type": "application/json"},
         )
+        if status == 401:
+            raise AuthExpiredError(f"Signed out: the cookie no longer works (HTTP {status}): {text[:200]}")
         if status != 200:
             raise RuntimeError(f"Failed to get auth ticket (HTTP {status}): {text[:200]}")
         ticket = RobloxAPI._get_header_ci(headers, "rbx-authentication-ticket")
